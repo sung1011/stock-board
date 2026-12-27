@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   FileText,
   LayoutGrid,
   LineChart,
@@ -27,7 +28,12 @@ import {
 } from './services/storage';
 import { HoldingsRail } from './components/HoldingsRail';
 import { MiniStockChart } from './components/MiniStockChart';
-import { AddStockModal, MorningReportModal, PortfolioSettingsModal } from './components/Modals';
+import {
+  AddStockModal,
+  MorningReportModal,
+  PortfolioSettingsModal,
+  StrategySpecModal,
+} from './components/Modals';
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
 import type {
@@ -58,6 +64,7 @@ export function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showSpecModal, setShowSpecModal] = useState(false);
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -194,10 +201,11 @@ export function App() {
         config.cashFloor,
         totalPortfolioEquity,
         config.stocks.length,
+        sessionInfo,
       );
     }
     return map;
-  }, [bundles, config, totalPortfolioEquity]);
+  }, [bundles, config, totalPortfolioEquity, sessionInfo]);
 
   const orderedAnalyses = useMemo(
     () => config.stocks.map((s) => analyses[s.code]).filter((a): a is StockAnalysis => Boolean(a)),
@@ -241,6 +249,7 @@ export function App() {
         tAvgCost: 0,
         tier: 0,
         lockedHigh: null,
+        expectedAnnualDiv: null,
       };
 
       setBundles((prev) => ({ ...prev, [bundle.code]: bundle }));
@@ -402,6 +411,17 @@ export function App() {
             >
               <FileText size={14} />
               08:40 挂单
+            </button>
+
+            <button
+              id="btn-strategy-spec"
+              type="button"
+              className="btn"
+              onClick={() => setShowSpecModal(true)}
+              title="查看 S5-Pro × R4 完整策略说明书与执行铁律"
+            >
+              <BookOpen size={14} />
+              说明书
             </button>
 
             <button
@@ -712,6 +732,8 @@ export function App() {
           onClose={() => setShowSettingsModal(false)}
         />
       )}
+
+      {showSpecModal && <StrategySpecModal onClose={() => setShowSpecModal(false)} />}
 
       {toast && (
         <div className="toast" role="status">

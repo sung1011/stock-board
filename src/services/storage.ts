@@ -25,6 +25,12 @@ export function loadPortfolioConfig(): PortfolioConfig {
           s.lockedHigh !== null && s.lockedHigh !== undefined && Number(s.lockedHigh) > 0
             ? Number(s.lockedHigh)
             : null,
+        expectedAnnualDiv:
+          s.expectedAnnualDiv !== null &&
+          s.expectedAnnualDiv !== undefined &&
+          Number(s.expectedAnnualDiv) > 0
+            ? Number(s.expectedAnnualDiv)
+            : null,
       }));
 
     if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);

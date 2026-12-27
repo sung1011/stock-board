@@ -1,6 +1,7 @@
 import type {
   AlertSeverity,
   DailyBar,
+  DividendNotice,
   DividendRecord,
   EnrichedBar,
   LiveOrderPlan,
@@ -8,6 +9,7 @@ import type {
   NextBuyOrder,
   NextSellOrder,
   R3Zone,
+  R4ActionGuidance,
   R4Zone,
   RawKlineBar,
   SignalMarker,
@@ -369,8 +371,53 @@ export function simulateS5ProR4(
   };
 }
 
+export function evaluateDividendNotice(
+  code: string,
+  refDateStr: string,
+  dividends: DividendRecord[],
+): DividendNotice | null {
+  if (!refDateStr || dividends.length === 0) return null;
+  const refMs = parseDateMs(refDateStr);
+  const isPingAn = code === '601318';
+
+  for (const d of dividends) {
+    if (!d.exDate || d.cashPerShare <= 0) continue;
+    const exMs = parseDateMs(d.exDate);
+    const diffDays = Math.round((exMs - refMs) / DAY_MS);
+
+    // Within 1~5 calendar days (~3 trading days) before ex-dividend date
+    if (diffDays > 0 && diffDays <= 5) {
+      return {
+        type: 'pre_record',
+        exDate: d.exDate,
+        cashPerShare: d.cashPerShare,
+        message: `临近除息日 ${d.exDate}（每股派 ${d.cashPerShare.toFixed(3)} 元）：按铁律停买新 L1，规避 20% 短线红利税`,
+      };
+    }
+    // Exact ex-dividend day
+    if (diffDays === 0) {
+      return {
+        type: 'ex_day',
+        exDate: d.exDate,
+        cashPerShare: d.cashPerShare,
+        message: `今日除息（每股派 ${d.cashPerShare.toFixed(3)} 元）：所有未成交挂单等额减去 ${d.cashPerShare.toFixed(2)} 元${isPingAn ? '；平安除息后贴权概率较高，可多耐心观察 5~10 日' : '；招行可正常恢复挂单'}`,
+      };
+    }
+    // Within 1~12 calendar days (~8-10 trading days) after ex-dividend date (especially relevant for Ping An)
+    if (diffDays < 0 && diffDays >= -12 && isPingAn) {
+      return {
+        type: 'post_ex',
+        exDate: d.exDate,
+        cashPerShare: d.cashPerShare,
+        message: `除息后观察窗（${d.exDate} 派 ${d.cashPerShare.toFixed(3)} 元已过 ${Math.abs(diffDays)} 天）：平安除息后贴权概率较高，建议耐心多等 5~10 日`,
+      };
+    }
+  }
+  return null;
+}
+
 /**
- * Exact port of Cell 10 (`generate_morning_report`) for live intraday & 08:40 morning order guidance.
+ * Exact port of Cell 10 (`generate_morning_report`) + S5-Pro × R4 complete specification rules.
  */
 export function computeLiveOrderPlan(
   bars: EnrichedBar[],
@@ -380,18 +427,29 @@ export function computeLiveOrderPlan(
   sharedCash: number,
   cashFloor: number,
   totalPortfolioEquity: number,
+  dividends: DividendRecord[] = [],
+  options?: { isBeforeTailConfirm?: boolean; todayCst?: string },
 ): LiveOrderPlan {
   const last = bars[bars.length - 1];
   const lastPrice = quote.price > 0 ? quote.price : last.rawClose;
   const lastDate = quote.tradeDate || last.time;
 
-  // Use yesterday's completed bar for bear MA60 switch if available, else latest
-  const maRefBar = bars.length >= 2 ? bars[bars.length - 1] : last;
+  // Rule #2 & #3: Before 14:55 tail confirmation on a live trading day, MA60 bear breaker MUST use yesterday's completed bar
+  const usePrevBarForMa =
+    Boolean(options?.isBeforeTailConfirm) &&
+    Boolean(options?.todayCst) &&
+    last.time === options?.todayCst &&
+    bars.length >= 2;
+  const maRefBar = usePrevBarForMa ? bars[bars.length - 2] : last;
   const isBearMa60 = maRefBar.isBearMa60;
   const stepMult = isBearMa60 ? params.bearMult : 1.0;
 
-  // Prefer live dividend yield if dividend records are present; align with Cell 10
-  const divTtm = last.divTtm;
+  // Rule VI.1 (Value-trap safeguard): allow manual expected annual dividend override
+  const usingExpectedDiv =
+    position.expectedAnnualDiv !== null &&
+    position.expectedAnnualDiv !== undefined &&
+    position.expectedAnnualDiv > 0;
+  const divTtm = usingExpectedDiv ? (position.expectedAnnualDiv as number) : last.divTtm;
   const dy = divTtm > 0 && lastPrice > 0 ? divTtm / lastPrice : (quote.dyTtm ?? 0) / 100;
 
   const recent60 = bars.slice(-60);
@@ -414,7 +472,13 @@ export function computeLiveOrderPlan(
     const price = round2(levels[tierIdx]);
     const shares = position.unitShares * params.mults[tierIdx];
     const cashTierLabel =
-      nextLv === 1 ? '第1梯队现金' : nextLv <= 3 ? '第2梯队货基ETF' : '第3梯队场外活期';
+      nextLv === 1
+        ? '第1梯队（场内现金）'
+        : nextLv === 2
+          ? '第1/2梯队'
+          : nextLv === 3
+            ? '第2梯队（货基/国债ETF）'
+            : '第3梯队（场外活期）';
     const distancePct = lastPrice > 0 ? (lastPrice - price) / lastPrice : 0;
     nextBuy = {
       tier: nextLv,
@@ -457,39 +521,84 @@ export function computeLiveOrderPlan(
     };
   }
 
-  // R4 Dividend Yield Cycle Diagnosis
+  // R4 Dividend Yield Cycle Diagnosis (with ±15% deviation & > 10,000 RMB anti-churn buffer)
   let r4Zone: R4Zone = 'neutral';
   let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S5-Pro 做 T`;
   let r4TargetWeight: number | null = null;
+  let r4Action: R4ActionGuidance = {
+    action: 'hold',
+    targetWeight: null,
+    targetValue: null,
+    diffValue: 0,
+    suggestedShares: 0,
+    withinBuffer: true,
+  };
 
   if (dy >= params.dyR4Buy) {
     r4Zone = 'golden_pit';
     r4TargetWeight = 0.4;
-    const targetWan = ((totalPortfolioEquity * 0.4) / 10000).toFixed(1);
-    r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ 5.0%) · 建议单股底仓逐步推高至 40%（约 ${targetWan} 万）`;
+    const targetVal = totalPortfolioEquity * 0.4;
+    const need = Math.min(Math.max(0, targetVal - baseMarketValue), sharedCash);
+    const shouldAct = baseMarketValue < targetVal * 0.85 && need > 10000;
+    const suggestedShares =
+      shouldAct && lastPrice > 0 ? Math.floor(need / lastPrice / 100) * 100 : 0;
+    r4Action = {
+      action: shouldAct && suggestedShares >= 100 ? 'buy_base' : 'hold',
+      targetWeight: 0.4,
+      targetValue: targetVal,
+      diffValue: need,
+      suggestedShares,
+      withinBuffer: !shouldAct,
+    };
+    const targetWan = (targetVal / 10000).toFixed(1);
+    r4Summary =
+      r4Action.action === 'buy_base'
+        ? `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 偏离超 15%，建议增厚底仓约 ${suggestedShares} 股（${(need / 10000).toFixed(2)} 万）推向 40%（${targetWan} 万）`
+        : `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已在 40% 目标 ±15% 缓冲带内或可用现金不足，暂无需调仓`;
   } else if (dy > 0 && dy < params.dyR4Sell) {
     r4Zone = 'overheated';
     r4TargetWeight = 0.15;
-    const targetWan = ((totalPortfolioEquity * 0.15) / 10000).toFixed(1);
-    r4Summary = `估值过热区 (DY ${(dy * 100).toFixed(2)}% < 3.2%) · 建议主动将底仓减回 15%（约 ${targetWan} 万）`;
+    const targetVal = totalPortfolioEquity * 0.15;
+    const excess = Math.max(0, baseMarketValue - targetVal);
+    const shouldAct = baseMarketValue > targetVal * 1.15 && excess > 10000;
+    const suggestedShares =
+      shouldAct && lastPrice > 0
+        ? Math.min(position.baseShares, Math.floor(excess / lastPrice / 100) * 100)
+        : 0;
+    r4Action = {
+      action: shouldAct && suggestedShares >= 100 ? 'sell_base' : 'hold',
+      targetWeight: 0.15,
+      targetValue: targetVal,
+      diffValue: excess,
+      suggestedShares,
+      withinBuffer: !shouldAct,
+    };
+    const targetWan = (targetVal / 10000).toFixed(1);
+    r4Summary =
+      r4Action.action === 'sell_base'
+        ? `过热泡沫区 (DY ${(dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%) · 偏离超 15%，建议主动减底仓约 ${suggestedShares} 股（${(excess / 10000).toFixed(2)} 万）回落至 15%（${targetWan} 万）`
+        : `过热泡沫区 (DY ${(dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已处于 15% 缓冲带内，暂无需减仓`;
   }
 
   // R3 Dual-Filter Reference (MA120 ±3% + DY)
   let r3Zone: R3Zone = 'neutral';
   let r3Summary = '均线震荡带 (MA120 ±3% 内) · 维持原状态不频繁切换';
-  const ma120 = last.ma120;
+  const ma120 = maRefBar.ma120;
   if (ma120 !== null && ma120 > 0) {
-    if (last.close > ma120 * 1.03) {
+    if (maRefBar.close > ma120 * 1.03) {
       r3Zone = 'bull';
       r3Summary = '趋势偏多 (站稳 MA120+3%) · 可顺势偏重底仓，牛市防卖飞';
-    } else if (last.close < ma120 * 0.97 && dy < params.dyR3Cut) {
+    } else if (maRefBar.close < ma120 * 0.97 && dy < params.dyR3Cut) {
       r3Zone = 'bear_expensive';
       r3Summary = '破位且偏贵 (破 MA120-3% 且 DY<4.2%) · 建议防守减仓至 18%';
-    } else if (last.close < ma120 * 0.97) {
+    } else if (maRefBar.close < ma120 * 0.97) {
       r3Zone = 'bear_cheap';
       r3Summary = '破位但便宜 (破 MA120-3% 且 DY≥4.2%) · 绝不割底仓，按宽漏斗抄底';
     }
   }
+
+  // Rule #4: Ex-dividend special discipline alert
+  const dividendNotice = evaluateDividendNotice(position.code, options?.todayCst || lastDate, dividends);
 
   // Prioritized Live Signal Alert
   let alertSeverity: AlertSeverity = 'normal';
@@ -502,19 +611,28 @@ export function computeLiveOrderPlan(
     alertLabel = `触发 S 止盈 (${nextSell.price.toFixed(2)})`;
   } else if (nextBuy?.triggered) {
     alertSeverity = 'trigger_buy';
-    alertLabel = `触发 B-L${nextBuy.tier} (${nextBuy.price.toFixed(2)})`;
+    alertLabel =
+      dividendNotice?.type === 'pre_record' && nextBuy.tier === 1
+        ? `临近除息·停买 L1`
+        : `触发 B-L${nextBuy.tier} (${nextBuy.price.toFixed(2)})`;
   } else if (nextSell && nextSell.distancePct <= 0.015) {
     alertSeverity = 'near_sell';
     alertLabel = `临近 S 止盈 (+${(nextSell.distancePct * 100).toFixed(1)}%)`;
   } else if (nextBuy && nextBuy.distancePct <= 0.015) {
     alertSeverity = 'near_buy';
     alertLabel = `临近 B-L${nextBuy.tier} (-${(nextBuy.distancePct * 100).toFixed(1)}%)`;
+  } else if (r4Action.action === 'buy_base') {
+    alertSeverity = 'r4_buy';
+    alertLabel = `R4 黄金坑加仓 · DY ${(dy * 100).toFixed(2)}%`;
+  } else if (r4Action.action === 'sell_base') {
+    alertSeverity = 'r4_sell';
+    alertLabel = `R4 过热减仓 · DY ${(dy * 100).toFixed(2)}%`;
   } else if (r4Zone === 'golden_pit') {
     alertSeverity = 'r4_buy';
     alertLabel = `R4 黄金坑 · DY ${(dy * 100).toFixed(2)}%`;
   } else if (r4Zone === 'overheated') {
     alertSeverity = 'r4_sell';
-    alertLabel = `R4 过热减仓 · DY ${(dy * 100).toFixed(2)}%`;
+    alertLabel = `R4 过热区 · DY ${(dy * 100).toFixed(2)}%`;
   } else if (isBearMa60) {
     alertSeverity = 'bear_breaker';
     alertLabel = `熊市熔断 ×${params.bearMult}`;
@@ -524,6 +642,7 @@ export function computeLiveOrderPlan(
     lastDate,
     lastPrice,
     divTtm,
+    usingExpectedDiv,
     dy,
     ma20Display: last.ma20,
     ma60Display: last.ma60,
@@ -542,8 +661,10 @@ export function computeLiveOrderPlan(
     r4Zone,
     r4Summary,
     r4TargetWeight,
+    r4Action,
     r3Zone,
     r3Summary,
+    dividendNotice,
     keepAllowed,
     alertSeverity,
     alertLabel,
@@ -564,7 +685,6 @@ export function enrichWeeklyBars(
 
   return weeklyBars.map((b, i) => {
     const barMs = parseDateMs(b.time);
-    // Reconstruct approximate unadjusted close from additive QFQ + future dividends
     let futureDivs = 0;
     for (const d of dividends) {
       if (parseDateMs(d.exDate) > barMs) {
@@ -640,6 +760,7 @@ export function analyzeStock(
   cashFloor: number,
   totalPortfolioEquity: number,
   stockCount: number,
+  session?: { isBeforeTailConfirm?: boolean; todayCst?: string },
 ): StockAnalysis {
   const dailyBars = enrichDailyBars(bundle.dailyBars, bundle.dividends, bundle.quote);
   const weeklyBars = enrichWeeklyBars(bundle.weeklyBars, bundle.dividends, bundle.quote);
@@ -660,6 +781,8 @@ export function analyzeStock(
     sharedCash,
     cashFloor,
     totalPortfolioEquity,
+    bundle.dividends,
+    session,
   );
 
   return {
@@ -699,8 +822,9 @@ export function buildMorningTextReport(
   for (const a of analyses) {
     const p = a.orderPlan;
     const pos = a.position;
+    const divLabel = p.usingExpectedDiv ? '人工预期派息' : '近一年派息';
     lines.push(
-      `\n▶ 【${pos.name} (${pos.code})】 最新: ${p.lastPrice.toFixed(2)} | 近一年派息: ${p.divTtm.toFixed(3)} | TTM股息率: ${(p.dy * 100).toFixed(2)}%`,
+      `\n▶ 【${pos.name} (${pos.code})】 最新: ${p.lastPrice.toFixed(2)} | ${divLabel}: ${p.divTtm.toFixed(3)} | ${p.usingExpectedDiv ? '预期' : 'TTM'}股息率: ${(p.dy * 100).toFixed(2)}%`,
     );
     lines.push(
       `   • 14:55 均线参考: MA20=${p.ma20Display?.toFixed(2) ?? '--'} | MA60=${p.ma60Display?.toFixed(2) ?? '--'} | MA120=${p.ma120Display?.toFixed(2) ?? '--'}`,
@@ -710,6 +834,9 @@ export function buildMorningTextReport(
     );
     lines.push(`   • [R4 股息率周期]: ${p.r4Summary}`);
     lines.push(`   • [R3 双滤网参考]: ${p.r3Summary}`);
+    if (p.dividendNotice) {
+      lines.push(`   ⚠️ [除息专项纪律]: ${p.dividendNotice.message}`);
+    }
     lines.push(`   📌 09:15–09:25 限价挂单指令（基准高点锚定: ${p.anchorHigh.toFixed(2)}）：`);
 
     if (p.nextBuy) {

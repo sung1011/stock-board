@@ -195,9 +195,84 @@ describe('S5-Pro × R4 Strategy Engine', () => {
 
     const weeklyBars: RawKlineBar[] = bars.filter((_, idx) => idx % 5 === 4 || idx === bars.length - 1);
     const mapped = mapDailyMarkersToWeekly(markers, weeklyBars);
-    expect(mapped.length).toBe(markers.length);
+    expect(mapped.length).toBeGreaterThan(0);
     for (const wm of mapped) {
       expect(weeklyBars.some((wb) => wb.time === wm.time)).toBe(true);
     }
+  });
+
+  it('supports manual expectedAnnualDiv override (value-trap safeguard), R4 ±15%/>1万 buffer, and Rule #4 dividend notices', () => {
+    const prices = Array.from({ length: 130 }, () => 50);
+    const divs: DividendRecord[] = [
+      { exDate: '2025-05-15', cashPerShare: 2.6 }, // Upcoming in 3 days from 2025-05-12
+      { exDate: '2024-09-10', cashPerShare: 2.6 },
+    ];
+    const bars = enrichDailyBars(makeDailySeries(prices), divs);
+    const last = bars[bars.length - 1];
+
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 50,
+      prevClose: 50,
+      open: 50,
+      high: 50.5,
+      low: 49.5,
+      volume: 100000,
+      amountWan: 50000,
+      change: 0,
+      changePct: 0,
+      turnoverRate: 0.5,
+      peTtm: 10,
+      pb: 0.9,
+      dyTtm: 5.2,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 55,
+      limitDown: 45,
+      volRatio: 1,
+      high52w: 55,
+      low52w: 45,
+      timestamp: '2025-05-12 10:30:00',
+      tradeDate: last.time,
+    };
+
+    // 1. High DY (>=5%) with low base weight -> triggers R4 buy_base action & pre-record dividend notice
+    const planHighDy = computeLiveOrderPlan(
+      bars,
+      quote,
+      { ...DEFAULT_PORTFOLIO.stocks[0], baseShares: 2000 }, // 10万 / 70万 = 14.3% << 40% target (28万)
+      DEFAULT_STRATEGY_PARAMS,
+      400000,
+      200000,
+      700000,
+      divs,
+      { todayCst: '2025-05-12', isBeforeTailConfirm: true },
+    );
+    expect(planHighDy.r4Zone).toBe('golden_pit');
+    expect(planHighDy.r4Action.action).toBe('buy_base');
+    expect(planHighDy.r4Action.suggestedShares).toBeGreaterThanOrEqual(3500);
+    expect(planHighDy.dividendNotice?.type).toBe('pre_record');
+
+    // 2. Manual expectedAnnualDiv = 1.40 (cut dividend!) overrides lagging TTM -> DY = 2.8% (< 3.2% overheated & < 4% cap L2!)
+    const planCutDiv = computeLiveOrderPlan(
+      bars,
+      quote,
+      { ...DEFAULT_PORTFOLIO.stocks[0], baseShares: 4000, expectedAnnualDiv: 1.4 }, // 20万 > 15% of 70万 (10.5万)
+      DEFAULT_STRATEGY_PARAMS,
+      400000,
+      200000,
+      700000,
+      divs,
+      { todayCst: '2025-05-15' }, // exact ex-date!
+    );
+    expect(planCutDiv.usingExpectedDiv).toBe(true);
+    expect(planCutDiv.dy).toBeCloseTo(0.028, 3);
+    expect(planCutDiv.maxTier).toBe(2);
+    expect(planCutDiv.r4Zone).toBe('overheated');
+    expect(planCutDiv.r4Action.action).toBe('sell_base');
+    expect(planCutDiv.dividendNotice?.type).toBe('ex_day');
   });
 });

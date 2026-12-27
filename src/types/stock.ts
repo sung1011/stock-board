@@ -25,6 +25,7 @@ export interface StockPosition {
   tAvgCost: number;
   tier: 0 | 1 | 2 | 3 | 4;
   lockedHigh: number | null;
+  expectedAnnualDiv: number | null;
 }
 
 export interface PortfolioConfig {
@@ -53,6 +54,7 @@ export interface DailyBar extends RawKlineBar {
 
 export interface DividendRecord {
   exDate: string; // YYYY-MM-DD
+  recordDate?: string; // 股权登记日 YYYY-MM-DD
   cashPerShare: number; // RMB per 1 share
   planText?: string;
 }
@@ -163,10 +165,27 @@ export interface NextSellOrder {
   triggered: boolean;
 }
 
+export interface R4ActionGuidance {
+  action: 'buy_base' | 'sell_base' | 'hold';
+  targetWeight: number | null;
+  targetValue: number | null;
+  diffValue: number;
+  suggestedShares: number;
+  withinBuffer: boolean;
+}
+
+export interface DividendNotice {
+  type: 'pre_record' | 'ex_day' | 'post_ex';
+  exDate: string;
+  cashPerShare: number;
+  message: string;
+}
+
 export interface LiveOrderPlan {
   lastDate: string;
   lastPrice: number;
   divTtm: number;
+  usingExpectedDiv: boolean;
   dy: number; // decimal
   ma20Display: number | null;
   ma60Display: number | null;
@@ -185,8 +204,10 @@ export interface LiveOrderPlan {
   r4Zone: R4Zone;
   r4Summary: string;
   r4TargetWeight: number | null;
+  r4Action: R4ActionGuidance;
   r3Zone: R3Zone;
   r3Summary: string;
+  dividendNotice: DividendNotice | null;
   keepAllowed: boolean;
   alertSeverity: AlertSeverity;
   alertLabel: string;

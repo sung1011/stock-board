@@ -193,7 +193,6 @@ export function StockChart({
       },
       localization: {
         locale: 'zh-CN',
-        priceFormatter: (p: number) => p.toFixed(2),
       },
     });
     chartRef.current = chart;
@@ -382,6 +381,10 @@ export function StockChart({
       {
         color: '#d97706',
         lineWidth: 1,
+        priceFormat: {
+          type: 'custom',
+          formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : `${Math.round(v)}`),
+        },
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,

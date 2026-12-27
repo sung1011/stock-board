@@ -202,6 +202,7 @@ export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
       result?: {
         data?: Array<{
           EX_DIVIDEND_DATE?: string;
+          EQUITY_RECORD_DATE?: string;
           PRETAX_BONUS_RMB?: number;
           IMPL_PLAN_PROFILE?: string;
         }>;
@@ -216,6 +217,7 @@ export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
         }
         records.push({
           exDate: r.EX_DIVIDEND_DATE.slice(0, 10),
+          recordDate: r.EQUITY_RECORD_DATE ? r.EQUITY_RECORD_DATE.slice(0, 10) : undefined,
           cashPerShare: Number((r.PRETAX_BONUS_RMB / 10).toFixed(4)),
           planText: r.IMPL_PLAN_PROFILE,
         });
@@ -226,7 +228,7 @@ export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
 
     const params = new URLSearchParams({
       reportName: 'RPT_SHAREBONUS_DET',
-      columns: 'SECURITY_CODE,EX_DIVIDEND_DATE,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE',
+      columns: 'SECURITY_CODE,EX_DIVIDEND_DATE,EQUITY_RECORD_DATE,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE',
       filter: `(SECURITY_CODE="${clean}")`,
       pageSize: '30',
       sortColumns: 'EX_DIVIDEND_DATE',
@@ -433,6 +435,8 @@ export const POPULAR_DIVIDEND_STOCKS: SearchCandidate[] = [
   { code: '600519', market: 'sh', name: '贵州茅台', category: '消费龙头' },
   { code: '000001', market: 'sz', name: '平安银行', category: '银行' },
   { code: '601225', market: 'sh', name: '陕西煤业', category: '煤炭 · 高股息' },
+  { code: '511260', market: 'sh', name: '十年国债ETF', category: '第2梯队 · 跨资产债券' },
+  { code: '518880', market: 'sh', name: '黄金ETF', category: '跨资产对冲' },
 ];
 
 export function searchAStocks(query: string): Promise<SearchCandidate[]> {
@@ -505,31 +509,40 @@ export function searchAStocks(query: string): Promise<SearchCandidate[]> {
 
 export function getAShareMarketSession(now = new Date()): {
   isTrading: boolean;
+  isBeforeTailConfirm: boolean;
+  todayCst: string;
   label: string;
 } {
   // Convert to UTC+8 (Asia/Shanghai)
   const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
   const cst = new Date(utcMs + 8 * 3600000);
+  const y = cst.getFullYear();
+  const m = String(cst.getMonth() + 1).padStart(2, '0');
+  const d = String(cst.getDate()).padStart(2, '0');
+  const todayCst = `${y}-${m}-${d}`;
   const day = cst.getDay();
   const minutes = cst.getHours() * 60 + cst.getMinutes();
 
   if (day === 0 || day === 6) {
-    return { isTrading: false, label: '周末休市' };
+    return { isTrading: false, isBeforeTailConfirm: false, todayCst, label: '周末休市' };
   }
   if (minutes >= 9 * 60 + 15 && minutes < 9 * 60 + 30) {
-    return { isTrading: true, label: '集合竞价' };
+    return { isTrading: true, isBeforeTailConfirm: true, todayCst, label: '集合竞价' };
   }
   if (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) {
-    return { isTrading: true, label: '早盘交易中' };
+    return { isTrading: true, isBeforeTailConfirm: true, todayCst, label: '早盘交易中' };
   }
   if (minutes > 11 * 60 + 30 && minutes < 13 * 60) {
-    return { isTrading: false, label: '午间休市' };
+    return { isTrading: false, isBeforeTailConfirm: true, todayCst, label: '午间休市' };
   }
-  if (minutes >= 13 * 60 && minutes <= 15 * 60 + 1) {
-    return { isTrading: true, label: '午盘交易中' };
+  if (minutes >= 13 * 60 && minutes < 14 * 60 + 55) {
+    return { isTrading: true, isBeforeTailConfirm: true, todayCst, label: '午盘交易中' };
+  }
+  if (minutes >= 14 * 60 + 55 && minutes <= 15 * 60 + 1) {
+    return { isTrading: true, isBeforeTailConfirm: false, todayCst, label: '14:55 尾盘确认' };
   }
   if (minutes < 9 * 60 + 15) {
-    return { isTrading: false, label: '盘前准备' };
+    return { isTrading: false, isBeforeTailConfirm: false, todayCst, label: '盘前准备' };
   }
-  return { isTrading: false, label: '已收盘' };
+  return { isTrading: false, isBeforeTailConfirm: false, todayCst, label: '已收盘' };
 }

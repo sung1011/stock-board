@@ -57,6 +57,13 @@ export function StrategyPanel({
             </div>
           </div>
 
+          {/* Rule #4 Ex-Dividend Discipline Alert */}
+          {orderPlan.dividendNotice && (
+            <div className="diag-box r4-sell">
+              <strong>[除息纪律]</strong> {orderPlan.dividendNotice.message}
+            </div>
+          )}
+
           {/* Active Buy Order Box */}
           {orderPlan.nextBuy ? (
             <div className="order-action-box buy-box">
@@ -66,9 +73,11 @@ export function StrategyPanel({
                   限价买单 B-L{orderPlan.nextBuy.tier}
                 </span>
                 <span className="mono" style={{ color: 'var(--buy-color)' }}>
-                  {orderPlan.nextBuy.triggered
-                    ? '已触及买点!'
-                    : `距现价 -${(orderPlan.nextBuy.distancePct * 100).toFixed(2)}%`}
+                  {orderPlan.dividendNotice?.type === 'pre_record' && orderPlan.nextBuy.tier === 1
+                    ? '临近除息·停买L1'
+                    : orderPlan.nextBuy.triggered
+                      ? '已触及买点!'
+                      : `距现价 -${(orderPlan.nextBuy.distancePct * 100).toFixed(2)}%`}
                 </span>
               </div>
               <div className="order-action-detail mono">
@@ -200,7 +209,9 @@ export function StrategyPanel({
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">R4 股息率周期 · R3 参考</h2>
-          <span className="badge badge-r4-buy mono">TTM {dyPct.toFixed(2)}%</span>
+          <span className="badge badge-r4-buy mono">
+            {orderPlan.usingExpectedDiv ? '预期' : 'TTM'} {dyPct.toFixed(2)}%
+          </span>
         </div>
         <div className="card-body">
           <div className="dy-gauge">
@@ -362,6 +373,27 @@ export function StrategyPanel({
                   const val = e.target.value.trim();
                   onUpdatePosition(position.code, {
                     lockedHigh: val === '' ? null : Math.max(0.01, Number(val) || 0),
+                  });
+                }}
+              />
+            </div>
+
+            <div className="field" style={{ gridColumn: '1 / -1' }}>
+              <label htmlFor="inp-expected-div">
+                预期年派息（元/股 · 留空自动用 TTM {orderPlan.divTtm.toFixed(3)}，防砍分红价值陷阱）
+              </label>
+              <input
+                id="inp-expected-div"
+                type="number"
+                step={0.05}
+                min={0}
+                className="input"
+                value={position.expectedAnnualDiv ?? ''}
+                placeholder={`自动 TTM ${orderPlan.divTtm.toFixed(3)} 元/股`}
+                onChange={(e) => {
+                  const val = e.target.value.trim();
+                  onUpdatePosition(position.code, {
+                    expectedAnnualDiv: val === '' ? null : Math.max(0.001, Number(val) || 0),
                   });
                 }}
               />

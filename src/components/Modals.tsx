@@ -442,3 +442,74 @@ export function PortfolioSettingsModal({ config, onSave, onClose }: PortfolioSet
     </div>
   );
 }
+
+export function StrategySpecModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ maxWidth: 680 }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="S5-Pro × R4 策略说明书"
+      >
+        <div className="panel-header">
+          <h2 className="panel-title">S5-Pro × R4 策略完整说明书与执行铁律</h2>
+          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+            <X size={15} />
+          </button>
+        </div>
+        <div className="modal-body" style={{ fontSize: 12.5, lineHeight: 1.65 }}>
+          <div className="diag-box r4-buy">
+            <strong>核心思想：</strong>宏观用「TTM 股息率」管底仓（牛市山顶敢减、深熊谷底敢加），微观用「S5-Pro 宽漏斗」做波段（平时高抛低吸，大跌守住现金池）。
+          </div>
+
+          <div>
+            <strong>一、R4 股息率大周期底仓切换（牛熊温度计）</strong>
+            <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              <li><strong>过热泡沫区（DY &lt; 3.2%）</strong>：单股目标底仓降至 <strong>15%</strong>，锁住牛市利润。</li>
+              <li><strong>合理震荡区（3.2% ~ 5.0%）</strong>：底仓维持不动吃息，正常跑 S5-Pro 做 T。</li>
+              <li><strong>深熊黄金坑（DY ≥ 5.0%）</strong>：单股目标底仓推高至 <strong>40%</strong>，大胆调用共享现金池增厚底仓。</li>
+              <li><strong>防折腾缓冲</strong>：仅当实际底仓市值偏离目标 <strong>±15% 以上</strong> 且单次调仓金额 <strong>&gt; 1 万元</strong> 时执行。</li>
+            </ul>
+          </div>
+
+          <div>
+            <strong>二、S5-Pro 四阶宽漏斗马丁（1-1-2-3 配比）</strong>
+            <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              <li>
+                <strong>宽漏斗步长</strong>：L1 <span className="mono">-4.0%</span> (1格·场内现金) → L2{' '}
+                <span className="mono">-6.5%</span> (1格·第1/2梯队) → L3 <span className="mono">-9.5%</span>{' '}
+                (2格·货基/国债ETF) → L4 <span className="mono">-13.0%</span> (3格·场外活期)，常态累计{' '}
+                <span className="mono">-29.4%</span>，熊市熔断 ×1.5 累计 <span className="mono">-41.5%</span>。
+              </li>
+              <li><strong>估值门控</strong>：TTM 股息率 <strong>&lt; 4.0%</strong> 仅限 L1~L2 轻仓波段，严禁启动 L3/L4 倍投。</li>
+              <li><strong>熊市熔断</strong>：昨日收盘跌破 MA60 且 MA60 向下倾斜，未成交后续步长一次性 <strong>×1.5</strong>。</li>
+              <li>
+                <strong>分级止盈与 20 万红线</strong>：L1/L2 均价 <span className="mono">+4.0%</span> 100% 全卖复位；L3/L4 均价{' '}
+                <span className="mono">+5.0%</span> 执行卖三留一（若共享现金池 &lt; 20 万则强制 100% 全卖回血）。
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <strong>三、四大执行铁律 & 风险边界</strong>
+            <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              <li>每日 09:15–09:25 挂当日有效普通限价单，单股每日最多成交 1 档。</li>
+              <li>早盘严禁预挂止损单，所有均线防守线统一在 <strong>14:55 尾盘确认</strong>，盘中刺破无视。</li>
+              <li>单向棘轮焊死（跟涨不跟跌）：空仓创新高上移 L1，回落时 L1~L4 原地焊死绝不下调。</li>
+              <li>除息纪律：股权登记日前 2~3 个交易日停买新 L1 避红利税；除息日挂单等额减去每股派息（平安除息后贴权概率较高，可多等 5~10 日；招行除息日正常恢复）。</li>
+              <li>防价值陷阱：若公司大幅砍分红，请在右侧持仓栏填入「预期年派息」立即按新分红重算股息率。跨资产降波可在第 2 梯队配十年国债 ETF（511260）或黄金 ETF（518880）。</li>
+            </ol>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            我知道了
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
