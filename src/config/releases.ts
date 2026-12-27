@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.13',
+    date: '2026-12-27',
+    summary: '设置页新增「初始化」按钮（含二次确认），支持一键清除全部缓存并恢复初始默认持仓与策略参数。',
+  },
+  {
     version: 'v1.12',
     date: '2026-12-27',
     summary: '新增 IndexedDB 本地行情持久化缓存，同交易日与周末再次打开秒开且零重复拉取历史 K 线，设置页支持一键清空重拉。',

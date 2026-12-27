@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BellRing,
   Check,
@@ -310,6 +311,7 @@ interface PortfolioSettingsModalProps {
   cacheBootSummary: string | null;
   onSave: (next: PortfolioConfig) => void;
   onClearMarketCache: () => Promise<void>;
+  onInitializeApp: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -318,6 +320,7 @@ export function PortfolioSettingsModal({
   cacheBootSummary,
   onSave,
   onClearMarketCache,
+  onInitializeApp,
   onClose,
 }: PortfolioSettingsModalProps) {
   const [sharedCash, setSharedCash] = useState(config.sharedCash);
@@ -337,6 +340,8 @@ export function PortfolioSettingsModal({
   const [importError, setImportError] = useState<string | null>(null);
   const [cacheStats, setCacheStats] = useState<MarketCacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [confirmInit, setConfirmInit] = useState(false);
+  const [initializing, setInitializing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -356,6 +361,16 @@ export function PortfolioSettingsModal({
       setCacheStats(stats);
     } finally {
       setClearingCache(false);
+    }
+  };
+
+  const handleConfirmInitialize = async () => {
+    setInitializing(true);
+    try {
+      await onInitializeApp();
+    } finally {
+      setInitializing(false);
+      setConfirmInit(false);
     }
   };
 
@@ -589,12 +604,82 @@ export function PortfolioSettingsModal({
               id="btn-clear-market-cache"
               type="button"
               className="btn btn-sm"
-              disabled={clearingCache}
+              disabled={clearingCache || initializing}
               onClick={() => void handleClearCache()}
             >
               <Trash2 size={12} />
               {clearingCache ? '全量重拉中...' : '清空缓存并重拉'}
             </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '9px 11px',
+              borderRadius: 'var(--radius-sm)',
+              background: confirmInit ? 'var(--buy-bg)' : 'var(--bg-subtle)',
+              border: `1px solid ${confirmInit ? 'var(--buy-border)' : 'var(--border-hairline)'}`,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: confirmInit ? 'var(--buy-color)' : 'var(--text-primary)',
+                }}
+              >
+                <AlertTriangle size={13} />
+                初始化应用（清除缓存与初始化数据）
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                {confirmInit
+                  ? '将清空全部行情/静态缓存及本地记录，并将持仓、现金池与参数重置为默认初始值，确定继续？'
+                  : '清除全部行情/PWA 缓存并重置持仓、报警日志与策略参数为初始默认值（建议先导出配置备份）'}
+              </div>
+            </div>
+
+            {confirmInit ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  id="btn-init-app-cancel"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={initializing}
+                  onClick={() => setConfirmInit(false)}
+                >
+                  取消
+                </button>
+                <button
+                  id="btn-init-app-confirm"
+                  type="button"
+                  className="btn btn-sm btn-danger-solid"
+                  disabled={initializing}
+                  onClick={() => void handleConfirmInitialize()}
+                >
+                  <RotateCcw size={12} />
+                  {initializing ? '初始化中...' : '确认初始化'}
+                </button>
+              </div>
+            ) : (
+              <button
+                id="btn-init-app"
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={clearingCache || initializing}
+                onClick={() => setConfirmInit(true)}
+              >
+                <RotateCcw size={12} />
+                初始化
+              </button>
+            )}
           </div>
 
           <div
@@ -624,9 +709,14 @@ export function PortfolioSettingsModal({
                 />
               </label>
             </div>
-            <button type="button" className="btn btn-sm" onClick={handleResetDefaults}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleResetDefaults}
+              title="仅在当前表单回填默认参数，不清除持仓与缓存"
+            >
               <RotateCcw size={13} />
-              恢复 S5-Pro×R4 默认
+              恢复默认参数
             </button>
           </div>
           {importError && <div className="diag-box r4-sell">{importError}</div>}

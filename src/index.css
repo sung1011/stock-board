@@ -309,6 +309,31 @@ body {
   border-color: var(--sell-color);
 }
 
+.btn-danger {
+  background: var(--buy-bg);
+  color: var(--buy-color);
+  border-color: var(--buy-border);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--buy-color);
+  color: #ffffff;
+  border-color: var(--buy-color);
+}
+
+.btn-danger-solid {
+  background: var(--buy-color);
+  color: #ffffff;
+  border-color: var(--buy-color);
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--buy-color);
+  color: #ffffff;
+  border-color: var(--buy-color);
+}
+
 .btn-icon {
   width: 34px;
   padding: 0;

@@ -14,7 +14,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
+import { DEFAULT_PORTFOLIO, MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
@@ -36,7 +36,11 @@ import {
   mergeMonthlyWithLiveQuote,
   mergeWeeklyWithLiveQuote,
 } from './services/marketData';
+import { clearSectorCaches } from './services/sectorData';
 import {
+  DEFAULT_ALERT_SETTINGS,
+  clearAllLocalStorage,
+  clearPwaCacheStorage,
   loadAlertRecords,
   loadAlertSettings,
   loadPortfolioConfig,
@@ -497,9 +501,50 @@ export function App() {
 
   const handleClearMarketCache = useCallback(async () => {
     await clearAllMarketCaches();
+    clearSectorCaches();
     setIntradayMap({});
     await loadMissingBundles(configRef.current.stocks, true, true);
     notify('已清空本地行情缓存并重新全量同步');
+  }, [loadMissingBundles, notify]);
+
+  const handleInitializeApp = useCallback(async () => {
+    clearAllLocalStorage();
+    clearSectorCaches();
+    await Promise.all([clearAllMarketCaches(), clearPwaCacheStorage()]);
+
+    const freshConfig = structuredClone(DEFAULT_PORTFOLIO);
+    const freshAlertSettings = { ...DEFAULT_ALERT_SETTINGS };
+
+    configRef.current = freshConfig;
+    alertSettingsRef.current = freshAlertSettings;
+    bundlesRef.current = {};
+    prevPricesRef.current = {};
+    seenAlertIdsRef.current.clear();
+    lastCachePersistRef.current = 0;
+
+    setConfig(freshConfig);
+    setTheme('light');
+    setSelectedCode(freshConfig.stocks[0]?.code ?? '601318');
+    setTimeframe('daily');
+    setPriceMode('qfq');
+    setViewMode('single');
+    setAutoPoll(true);
+    setAlertSettings(freshAlertSettings);
+    setAlertRecords([]);
+    setBannerAlert(null);
+    setSeenReleaseVersion(null);
+    setSeenReleaseBeforeOpen(null);
+    setFocusDate(null);
+    setBacktestTarget(null);
+    setIntradayMap({});
+    setBundles({});
+    setCacheBootSummary(null);
+    setLastSyncTime('');
+    setLoadingInitial(true);
+    setShowSettingsModal(false);
+
+    await loadMissingBundles(freshConfig.stocks, true, true);
+    notify('已清除全部缓存并初始化默认数据');
   }, [loadMissingBundles, notify]);
 
   // Auto-poll: 15s on intraday during trading hours, 30s on K-line during trading hours, 90s outside
@@ -1228,6 +1273,7 @@ export function App() {
           }}
           cacheBootSummary={cacheBootSummary}
           onClearMarketCache={handleClearMarketCache}
+          onInitializeApp={handleInitializeApp}
           onClose={() => setShowSettingsModal(false)}
         />
       )}

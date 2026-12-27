@@ -184,6 +184,10 @@ interface TencentMinute5dRes {
 const intradayCache = new Map<string, SectorIntradaySeries>();
 const INTRADAY_TTL_MS = 25_000;
 
+export function clearSectorCaches(): void {
+  intradayCache.clear();
+}
+
 export function toPctSeries(
   points: Array<{ time: number; date: string; hhmm: string; price: number; volume: number }>,
   basePrevClose: number,
