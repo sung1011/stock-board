@@ -663,6 +663,7 @@ export async function fetchExtendedDailyBars(
   currentBars: DailyBar[],
   targetDate: string,
   dividends: DividendRecord[],
+  maxRounds = 2,
 ): Promise<DailyBar[]> {
   if (currentBars.length === 0) return currentBars;
   // Require ~110 calendar days (~70 trading days) before targetDate so MA60 is warmed up
@@ -703,8 +704,9 @@ export async function fetchExtendedDailyBars(
     divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
   }
 
-  // Up to 2 backward 640-day chunks (~5+ years of daily bars)
-  for (let round = 0; round < 2; round++) {
+  // Backward 640-day chunks (default 2 rounds ≈ 5Y; up to 5 rounds ≈ 10+ years for rolling audit)
+  const safeRounds = Math.max(1, Math.min(6, Math.round(maxRounds)));
+  for (let round = 0; round < safeRounds; round++) {
     const earliest = merged[0]?.time;
     if (!earliest || earliest <= neededEarliest) break;
     const chunkEnd = shiftDateDays(earliest, -1);

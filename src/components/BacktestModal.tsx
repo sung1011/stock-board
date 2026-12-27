@@ -7,6 +7,7 @@ import {
   type BacktestOptions,
   type BacktestTradeKind,
 } from '../engine/backtest';
+import { runRollingWindowAudit, type RollingWindowYears } from '../engine/rollingAudit';
 import { enrichDailyBars } from '../engine/s5ProR4';
 import { fetchExtendedDailyBars } from '../services/marketData';
 import type {
@@ -15,6 +16,7 @@ import type {
   StockMarketBundle,
   StrategyParams,
 } from '../types/stock';
+import { RollingAuditPanel } from './RollingAuditPanel';
 
 interface BacktestModalProps {
   analysis: StockAnalysis;
@@ -295,6 +297,9 @@ export function BacktestModal({
   onRangeChange,
   onClose,
 }: BacktestModalProps) {
+  const [activeTab, setActiveTab] = useState<'single' | 'rolling'>('single');
+  const [rollingWindowYears, setRollingWindowYears] = useState<RollingWindowYears>(3);
+  const [rollingStepDays, setRollingStepDays] = useState<number>(20);
   const [startDate, setStartDate] = useState<string>(initialStartDate);
   const [endDate, setEndDate] = useState<string | null>(initialEndDate);
   const [extendedBars, setExtendedBars] = useState<EnrichedBar[] | null>(null);
@@ -302,14 +307,19 @@ export function BacktestModal({
   const [tradeFilter, setTradeFilter] = useState<TradeFilter>('all');
 
   const activeBars = extendedBars ?? analysis.dailyBars;
+  const earliestBarDate = activeBars[0]?.time ?? '';
   const latestBarDate = activeBars[activeBars.length - 1]?.time ?? analysis.orderPlan.lastDate;
 
+  // In Rolling Audit tab, target ~10+ years of daily bars (2015-01-01 onward) for full bull/bear cycle coverage
+  const backfillTargetDate = activeTab === 'rolling' ? '2015-01-01' : startDate;
+  const backfillMaxRounds = activeTab === 'rolling' || startDate < '2021-01-01' ? 5 : 2;
+
   const neededEarliest = useMemo(() => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return '';
-    // Need ~110 calendar days before startDate so MA60 is warmed up
-    const [y, m, d] = startDate.split('-').map(Number);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(backfillTargetDate)) return '';
+    // Need ~110 calendar days before targetDate so MA60 is warmed up
+    const [y, m, d] = backfillTargetDate.split('-').map(Number);
     return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 110)).toISOString().slice(0, 10);
-  }, [startDate]);
+  }, [backfillTargetDate]);
 
   const needsBackfill = useMemo(() => {
     const first = activeBars[0]?.time;
@@ -320,7 +330,13 @@ export function BacktestModal({
   useEffect(() => {
     if (!needsBackfill || !neededEarliest || backfillAttemptedEarliest === neededEarliest) return;
     let cancelled = false;
-    fetchExtendedDailyBars(bundle.symbol, bundle.dailyBars, startDate, bundle.dividends)
+    fetchExtendedDailyBars(
+      bundle.symbol,
+      bundle.dailyBars,
+      backfillTargetDate,
+      bundle.dividends,
+      backfillMaxRounds,
+    )
       .then((mergedDaily) => {
         if (cancelled) return;
         if (mergedDaily.length > bundle.dailyBars.length) {
@@ -347,7 +363,8 @@ export function BacktestModal({
     neededEarliest,
     backfillAttemptedEarliest,
     bundle,
-    startDate,
+    backfillTargetDate,
+    backfillMaxRounds,
     analysis.position.divsPerYear,
   ]);
 
@@ -403,9 +420,20 @@ export function BacktestModal({
   ]);
 
   const result = useMemo(
-    () => runBacktestFromDate(activeBars, effectiveOptions, params),
-    [activeBars, effectiveOptions, params],
+    () => (activeTab === 'single' ? runBacktestFromDate(activeBars, effectiveOptions, params) : null),
+    [activeTab, activeBars, effectiveOptions, params],
   );
+
+  const rollingAudit = useMemo(() => {
+    if (activeTab !== 'rolling') return null;
+    const { entryDate: _e, endDate: _d, ...baseOpts } = effectiveOptions;
+    void _e;
+    void _d;
+    return runRollingWindowAudit(activeBars, baseOpts, params, {
+      windowYears: rollingWindowYears,
+      stepTradingDays: rollingStepDays,
+    });
+  }, [activeTab, activeBars, effectiveOptions, params, rollingWindowYears, rollingStepDays]);
 
   const filteredTrades = useMemo(() => {
     if (!result) return [];
@@ -457,6 +485,18 @@ export function BacktestModal({
     onRangeChange(startDate, null);
   };
 
+  const handleDrillDownOpening = (entry: string, end: string) => {
+    if (overrideBaseShares === null) setOverrideBaseShares(effectiveOptions.initBaseShares);
+    if (overrideUnitShares === null) setOverrideUnitShares(effectiveOptions.unitShares);
+    if (overrideCashWan === null) {
+      setOverrideCashWan(Number((effectiveOptions.initCash / 10000).toFixed(2)));
+    }
+    setStartDate(entry);
+    setEndDate(end);
+    onRangeChange(entry, end);
+    setActiveTab('single');
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -465,62 +505,87 @@ export function BacktestModal({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="回测买点结果"
+        aria-label="回测买点与全历史滚动体检"
       >
-        {/* Header with Inline Editable Start / End Dates & 至今 Toggle */}
+        {/* Header with Mode Switcher & Inline Editable Start / End Dates */}
         <div className="panel-header">
           <div className="bt-header-main">
             <h2 className="panel-title">
               <History size={15} />
-              回测买点 · {analysis.position.name}
+              回测 · {analysis.position.name}
               <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>
                 {analysis.position.code}
               </span>
             </h2>
 
-            <div className="bt-date-range-bar" aria-label="回测起止日期">
-              <input
-                id="inp-bt-start"
-                type="date"
-                className="bt-date-input mono"
-                aria-label="回测起点日期"
-                value={startDate}
-                max={endDate ?? latestBarDate}
-                onChange={(e) => handleStartDateChange(e.target.value)}
-              />
-              <span className="bt-date-arrow" aria-hidden="true">
-                →
-              </span>
-              <input
-                id="inp-bt-end"
-                type="date"
-                className={`bt-date-input mono ${endDate === null ? 'is-latest' : ''}`}
-                aria-label="回测终点日期"
-                value={endDate ?? latestBarDate}
-                min={startDate}
-                max={latestBarDate}
-                onChange={(e) => handleEndDateChange(e.target.value)}
-              />
+            <div className="segmented" role="tablist" aria-label="回测模式切换">
               <button
-                id="btn-bt-end-latest"
+                id="tab-bt-single"
                 type="button"
-                className={`bt-latest-chip ${endDate === null ? 'active' : ''}`}
-                onClick={handleSelectEndLatest}
-                title="终点始终跟随最新交易日"
+                role="tab"
+                aria-selected={activeTab === 'single'}
+                className={`seg-btn ${activeTab === 'single' ? 'active' : ''}`}
+                onClick={() => setActiveTab('single')}
               >
-                至今
+                单区间回测
               </button>
-              {result && (
-                <span id="bt-trading-days" className="bt-days-text mono">
-                  （{result.tradingDays} 交易日）
-                </span>
-              )}
+              <button
+                id="tab-bt-rolling"
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'rolling'}
+                className={`seg-btn ${activeTab === 'rolling' ? 'active' : ''}`}
+                onClick={() => setActiveTab('rolling')}
+              >
+                全历史滚动体检
+              </button>
             </div>
+
+            {activeTab === 'single' && (
+              <div className="bt-date-range-bar" aria-label="回测起止日期">
+                <input
+                  id="inp-bt-start"
+                  type="date"
+                  className="bt-date-input mono"
+                  aria-label="回测起点日期"
+                  value={startDate}
+                  max={endDate ?? latestBarDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                />
+                <span className="bt-date-arrow" aria-hidden="true">
+                  →
+                </span>
+                <input
+                  id="inp-bt-end"
+                  type="date"
+                  className={`bt-date-input mono ${endDate === null ? 'is-latest' : ''}`}
+                  aria-label="回测终点日期"
+                  value={endDate ?? latestBarDate}
+                  min={startDate}
+                  max={latestBarDate}
+                  onChange={(e) => handleEndDateChange(e.target.value)}
+                />
+                <button
+                  id="btn-bt-end-latest"
+                  type="button"
+                  className={`bt-latest-chip ${endDate === null ? 'active' : ''}`}
+                  onClick={handleSelectEndLatest}
+                  title="终点始终跟随最新交易日"
+                >
+                  至今
+                </button>
+                {result && (
+                  <span id="bt-trading-days" className="bt-days-text mono">
+                    （{result.tradingDays} 交易日）
+                  </span>
+                )}
+              </div>
+            )}
 
             {isBackfilling && (
               <span className="badge badge-sell-soft" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <RefreshCw size={11} className="spin" />
-                正在补拉更早历史日线...
+                {activeTab === 'rolling' ? '正在补拉近10年历史日线...' : '正在补拉更早历史日线...'}
               </span>
             )}
           </div>
@@ -530,7 +595,7 @@ export function BacktestModal({
         </div>
 
         <div className="modal-body bt-modal-body">
-          {/* Editable Simulation Parameters Bar */}
+          {/* Editable Simulation Parameters Bar (Shared by Single Range & Rolling Audit) */}
           <div className="bt-params-bar">
             <label className="bt-param-field">
               <span>初始底仓(股)</span>
@@ -602,7 +667,20 @@ export function BacktestModal({
             </label>
           </div>
 
-          {!result ? (
+          {activeTab === 'rolling' ? (
+            <RollingAuditPanel
+              audit={rollingAudit}
+              windowYears={rollingWindowYears}
+              stepTradingDays={rollingStepDays}
+              isBackfilling={isBackfilling}
+              availableBarCount={activeBars.length}
+              earliestBarDate={earliestBarDate}
+              latestBarDate={latestBarDate}
+              onWindowYearsChange={setRollingWindowYears}
+              onStepChange={setRollingStepDays}
+              onDrillDownOpening={handleDrillDownOpening}
+            />
+          ) : !result ? (
             <div className="diag-box" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
               {endDate !== null && endDate <= startDate
                 ? '所选终点日期需晚于起点日期（至少包含 2 个交易日），请调整日期或点击「至今」。'

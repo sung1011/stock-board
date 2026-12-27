@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.19',
+    date: '2026-12-27',
+    summary: '回测新增「全历史滚动体检」：补拉近10年日线，滚动测试1/2/3/5年期任意开局胜率、年化、夏普与L1~L4频次，支持一键下钻明细。',
+  },
+  {
     version: 'v1.18',
     date: '2026-12-27',
     summary: '重磅体验升级：图表增量刷新不再重置缩放、新增实盘成交台账（含税费微调与一键撤销）、除息一键调价、跨设备二维码同步、按需懒加载及手机端 PWA 适配。',

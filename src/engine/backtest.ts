@@ -88,12 +88,20 @@ export interface BacktestResult {
   realizedTPnl: number;
 
   buyCount: number;
+  tierBuyCounts: [number, number, number, number];
+  maxTierReached: number;
   shallowSellCount: number;
   deepKeepCount: number;
   floorSellCount: number;
   r4BuyCount: number;
   r4SellCount: number;
   dividendCount: number;
+
+  sharpe: number | null;
+  bhSharpe: number | null;
+  minCash: number;
+  maxCashUsed: number;
+  cashFloorHit: boolean;
 
   initBaseShares: number;
   finalBaseShares: number;
@@ -262,6 +270,10 @@ export function runBacktestFromDate(
   let totalFees = initBaseFee;
   let realizedTPnl = 0;
   let buyCount = 0;
+  const tierBuyCounts: [number, number, number, number] = [0, 0, 0, 0];
+  let maxTierReached = 0;
+  let minCash = initCash;
+  let cashFloorHit = initCash < localCashFloor;
   let shallowSellCount = 0;
   let deepKeepCount = 0;
   let floorSellCount = 0;
@@ -579,6 +591,10 @@ export function runBacktestFromDate(
           totalFees += fee;
           tier += 1;
           buyCount++;
+          if (tier >= 1 && tier <= 4) {
+            tierBuyCounts[tier - 1] += 1;
+            if (tier > maxTierReached) maxTierReached = tier;
+          }
           dayEvent = 'B_S5';
 
           trades.push({
@@ -623,7 +639,10 @@ export function runBacktestFromDate(
       ];
     }
 
-    // 8. Daily equity & drawdown tracking
+    // 8. Daily equity, cash stress & drawdown tracking
+    if (cash < minCash) minCash = cash;
+    if (cash < localCashFloor) cashFloorHit = true;
+
     const equity = cash + (baseShares + tShares) * c;
     const bhEquity = bhCash + bhShares * c;
 
@@ -656,6 +675,28 @@ export function runBacktestFromDate(
       eventKind: dayEvent,
     });
   }
+
+  // Annualized Sharpe Ratio (risk-free = 2.0%/yr ≈ MMF baseline)
+  const calcAnnualizedSharpe = (series: number[]): number | null => {
+    if (series.length < 20) return null;
+    const rfDaily = 0.02 / 252;
+    const rets: number[] = [];
+    for (let i = 1; i < series.length; i++) {
+      if (series[i - 1] > 0) {
+        rets.push(series[i] / series[i - 1] - 1 - rfDaily);
+      }
+    }
+    if (rets.length < 15) return null;
+    const avg = rets.reduce((a, b) => a + b, 0) / rets.length;
+    const variance = rets.reduce((acc, r) => acc + (r - avg) * (r - avg), 0) / (rets.length - 1);
+    const std = Math.sqrt(variance);
+    if (std < 1e-9) return null;
+    return round2((avg / std) * Math.sqrt(252));
+  };
+
+  const sharpe = calcAnnualizedSharpe(equityCurve.map((pt) => pt.strategyEquity));
+  const bhSharpe = calcAnnualizedSharpe(equityCurve.map((pt) => pt.bhEquity));
+  const maxCashUsed = Math.max(0, initCash - minCash);
 
   const finalBaseValue = baseShares * lastBar.rawClose;
   const finalTValue = tShares * lastBar.rawClose;
@@ -718,12 +759,20 @@ export function runBacktestFromDate(
     realizedTPnl: round2(realizedTPnl),
 
     buyCount,
+    tierBuyCounts,
+    maxTierReached,
     shallowSellCount,
     deepKeepCount,
     floorSellCount,
     r4BuyCount,
     r4SellCount,
     dividendCount,
+
+    sharpe,
+    bhSharpe,
+    minCash: round2(minCash),
+    maxCashUsed: round2(maxCashUsed),
+    cashFloorHit,
 
     initBaseShares,
     finalBaseShares: baseShares,
