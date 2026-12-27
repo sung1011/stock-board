@@ -379,6 +379,14 @@ export function IntradayChart({
             >
               周线
             </button>
+            <button
+              id="btn-tf-monthly"
+              type="button"
+              className="seg-btn"
+              onClick={() => onTimeframeChange('monthly')}
+            >
+              月线
+            </button>
           </div>
         </div>
 

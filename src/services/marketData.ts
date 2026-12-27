@@ -132,9 +132,33 @@ interface TencentKlineResponse {
       qfqday?: string[][];
       week?: string[][];
       qfqweek?: string[][];
+      month?: string[][];
+      qfqmonth?: string[][];
       qt?: Record<string, string[]>;
     }
   >;
+}
+
+/**
+ * For multi-decade forward-adjusted (qfq) series on high-dividend blue chips, additive
+ * dividend subtraction can push very old pre-2015 bars <= 0. Keep the contiguous positive
+ * trailing history so the chart never has multi-year gaps or negative prices.
+ */
+export function trimNegativeQfqPrefix(rows?: string[][]): string[][] {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  let lastNonPositive = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!Array.isArray(r) || r.length < 5) continue;
+    const o = toNum(r[1]);
+    const c = toNum(r[2]);
+    const h = toNum(r[3]);
+    const l = toNum(r[4]);
+    if (Math.min(o, c, h, l) <= 0) {
+      lastNonPositive = i;
+    }
+  }
+  return lastNonPositive >= 0 ? rows.slice(lastNonPositive + 1) : rows;
 }
 
 function parseKlineArray(rows?: string[][]): RawKlineBar[] {
@@ -156,7 +180,7 @@ function parseKlineArray(rows?: string[][]): RawKlineBar[] {
 
 async function fetchTencentKline(
   symbol: string,
-  period: 'day' | 'week',
+  period: 'day' | 'week' | 'month',
   count: number,
   adjust: '' | 'qfq',
   startDate = '',
@@ -172,7 +196,8 @@ async function fetchTencentKline(
   if (!stockNode) return [];
   const key = `${adjust}${period}` as keyof typeof stockNode;
   const rows = (stockNode[key] ?? stockNode[period]) as string[][] | undefined;
-  return parseKlineArray(rows);
+  const cleaned = adjust === 'qfq' ? trimNegativeQfqPrefix(rows) : rows;
+  return parseKlineArray(cleaned);
 }
 
 const dividendCache = new Map<string, DividendRecord[]>();
@@ -460,6 +485,38 @@ export function mergeWeeklyWithLiveQuote(weeklyBars: RawKlineBar[], quote?: Live
   return cloned;
 }
 
+export function mergeMonthlyWithLiveQuote(monthlyBars: RawKlineBar[], quote?: LiveQuote): RawKlineBar[] {
+  if (!quote || quote.price <= 0 || !quote.tradeDate || monthlyBars.length === 0) {
+    return monthlyBars;
+  }
+  const cloned = monthlyBars.slice();
+  const last = cloned[cloned.length - 1];
+  const open = quote.open > 0 ? quote.open : quote.price;
+  const high = Math.max(quote.high > 0 ? quote.high : quote.price, quote.price, open);
+  const low = Math.min(quote.low > 0 ? quote.low : quote.price, quote.price, open);
+
+  if (last.time.slice(0, 7) === quote.tradeDate.slice(0, 7)) {
+    cloned[cloned.length - 1] = {
+      ...last,
+      time: quote.tradeDate >= last.time ? quote.tradeDate : last.time,
+      high: Math.max(last.high, high),
+      low: Math.min(last.low, low),
+      close: quote.price,
+      volume: quote.tradeDate > last.time ? last.volume + quote.volume : Math.max(last.volume, quote.volume),
+    };
+  } else if (quote.tradeDate > last.time && quote.open > 0) {
+    cloned.push({
+      time: quote.tradeDate,
+      open,
+      high,
+      low,
+      close: quote.price,
+      volume: quote.volume,
+    });
+  }
+  return cloned;
+}
+
 export async function fetchStockBundle(
   code: string,
   market?: MarketPrefix,
@@ -468,11 +525,12 @@ export async function fetchStockBundle(
   const mkt = market ?? inferMarket(code);
   const symbol = formatSymbol(code, mkt);
 
-  const [rawDaily, qfqDaily, qfqWeekly, dividendsFetched, valuations, bondYields, quoteMap] =
+  const [rawDaily, qfqDaily, qfqWeekly, qfqMonthly, dividendsFetched, valuations, bondYields, quoteMap] =
     await Promise.all([
       fetchTencentKline(symbol, 'day', 640, ''),
       fetchTencentKline(symbol, 'day', 640, 'qfq'),
       fetchTencentKline(symbol, 'week', 260, 'qfq'),
+      fetchTencentKline(symbol, 'month', 240, 'qfq'),
       fetchDividendsJsonp(code),
       fetchValuationHistoryJsonp(code),
       fetchChina10yYieldJsonp(),
@@ -513,6 +571,7 @@ export async function fetchStockBundle(
 
   const dailyBars = mergeDailyWithLiveQuote(alignedDaily, quote);
   const weeklyBars = mergeWeeklyWithLiveQuote(qfqWeekly, quote);
+  const monthlyBars = mergeMonthlyWithLiveQuote(qfqMonthly, quote);
 
   return {
     code,
@@ -522,6 +581,7 @@ export async function fetchStockBundle(
     quote,
     dailyBars,
     weeklyBars,
+    monthlyBars,
     dividends,
     valuations,
     bondYields,

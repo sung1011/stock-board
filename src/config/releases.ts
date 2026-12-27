@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.11',
+    date: '2026-12-27',
+    summary: '新增「月线」周期视图，支持 10 年+ 连续月 K 线、5/20/60 月均线、多股同屏月线与点击月 K 回测买点。',
+  },
+  {
     version: 'v1.10',
     date: '2026-12-27',
     summary: '点击日/周线 K 线或成交量柱弹出菜单，支持「回测买点」一键查看收益成绩、净值对比与完整交易流水。',

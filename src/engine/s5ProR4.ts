@@ -852,6 +852,8 @@ export function enrichWeeklyBars(
   quote?: LiveQuote,
   valuations: ValuationPoint[] = [],
   bondYields: BondYieldPoint[] = [],
+  percentileWindow = 150,
+  percentileMinSamples = 20,
 ): WeeklyEnrichedBar[] {
   const closes = weeklyBars.map((b) => b.close);
   const volumes = weeklyBars.map((b) => b.volume);
@@ -899,9 +901,9 @@ export function enrichWeeklyBars(
     bondSeries.push(bondPt ? bondPt.yield10y : null);
   }
 
-  // Rolling 150-week (~3y) percentile ranks
-  const pbPcts = calcRollingPercentileRank(pbSeries, 150, 20);
-  const dyPcts = calcRollingPercentileRank(dySeries, 150, 20);
+  // Rolling ~3y percentile ranks (150 weeks for weekly; 36 months for monthly)
+  const pbPcts = calcRollingPercentileRank(pbSeries, percentileWindow, percentileMinSamples);
+  const dyPcts = calcRollingPercentileRank(dySeries, percentileWindow, percentileMinSamples);
 
   return weeklyBars.map((b, i) => {
     const dy = dySeries[i];
@@ -942,6 +944,16 @@ export function enrichWeeklyBars(
   });
 }
 
+export function enrichMonthlyBars(
+  monthlyBars: RawKlineBar[],
+  dividends: DividendRecord[],
+  quote?: LiveQuote,
+  valuations: ValuationPoint[] = [],
+  bondYields: BondYieldPoint[] = [],
+): WeeklyEnrichedBar[] {
+  return enrichWeeklyBars(monthlyBars, dividends, quote, valuations, bondYields, 36, 12);
+}
+
 export function mapDailyMarkersToWeekly(
   dailyMarkers: SignalMarker[],
   weeklyBars: RawKlineBar[],
@@ -959,6 +971,53 @@ export function mapDailyMarkersToWeekly(
     }
     if (!targetBar) {
       targetBar = weeklyBars[weeklyBars.length - 1];
+    }
+    const side = m.kind.startsWith('B') ? 'B' : 'S';
+    const key = `${targetBar.time}:${side}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, {
+        ...m,
+        time: targetBar.time,
+        detail: `[${m.time}] ${m.detail}`,
+      });
+    } else {
+      const mergedLabel = existing.shortLabel.includes(m.shortLabel)
+        ? existing.shortLabel
+        : `${existing.shortLabel}/${m.shortLabel}`;
+      grouped.set(key, {
+        ...existing,
+        shortLabel: mergedLabel,
+        detail: `${existing.detail}；[${m.time}] ${m.detail}`,
+      });
+    }
+  }
+  return Array.from(grouped.values()).sort((a, b) => a.time.localeCompare(b.time));
+}
+
+export function mapDailyMarkersToMonthly(
+  dailyMarkers: SignalMarker[],
+  monthlyBars: RawKlineBar[],
+): SignalMarker[] {
+  if (monthlyBars.length === 0 || dailyMarkers.length === 0) return [];
+  const barByYm = new Map<string, RawKlineBar>();
+  for (const mb of monthlyBars) {
+    barByYm.set(mb.time.slice(0, 7), mb);
+  }
+  const grouped = new Map<string, SignalMarker>();
+
+  for (const m of dailyMarkers) {
+    let targetBar = barByYm.get(m.time.slice(0, 7)) ?? null;
+    if (!targetBar) {
+      for (let i = 0; i < monthlyBars.length; i++) {
+        if (monthlyBars[i].time >= m.time) {
+          targetBar = monthlyBars[i];
+          break;
+        }
+      }
+    }
+    if (!targetBar) {
+      targetBar = monthlyBars[monthlyBars.length - 1];
     }
     const side = m.kind.startsWith('B') ? 'B' : 'S';
     const key = `${targetBar.time}:${side}`;
@@ -1007,6 +1066,13 @@ export function analyzeStock(
     bundle.valuations,
     bundle.bondYields,
   );
+  const monthlyBars = enrichMonthlyBars(
+    bundle.monthlyBars ?? [],
+    bundle.dividends,
+    bundle.quote,
+    bundle.valuations,
+    bundle.bondYields,
+  );
   const { markers: dailyMarkers, stats } = simulateS5ProR4(
     dailyBars,
     position,
@@ -1016,6 +1082,7 @@ export function analyzeStock(
     stockCount,
   );
   const weeklyMarkers = mapDailyMarkersToWeekly(dailyMarkers, weeklyBars);
+  const monthlyMarkers = mapDailyMarkersToMonthly(dailyMarkers, monthlyBars);
   const orderPlan = computeLiveOrderPlan(
     dailyBars,
     bundle.quote,
@@ -1033,8 +1100,10 @@ export function analyzeStock(
     quote: bundle.quote,
     dailyBars,
     weeklyBars,
+    monthlyBars,
     dailyMarkers,
     weeklyMarkers,
+    monthlyMarkers,
     orderPlan,
     stats,
     dividends: bundle.dividends,

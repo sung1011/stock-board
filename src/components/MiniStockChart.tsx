@@ -32,13 +32,18 @@ export function MiniStockChart({ analysis, timeframe, theme, onSelect }: MiniSto
     const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
 
     const isWeekly = timeframe === 'weekly';
-    const bars = !isWeekly
-      ? analysis.dailyBars.slice(-90)
-      : analysis.weeklyBars.slice(-60);
+    const isMonthly = timeframe === 'monthly';
+    const bars = isMonthly
+      ? analysis.monthlyBars.slice(-48)
+      : isWeekly
+        ? analysis.weeklyBars.slice(-60)
+        : analysis.dailyBars.slice(-90);
     if (bars.length === 0) return;
 
     const firstTime = bars[0].time;
-    const markers = (!isWeekly ? analysis.dailyMarkers : analysis.weeklyMarkers)
+    const markers = (
+      isMonthly ? analysis.monthlyMarkers : isWeekly ? analysis.weeklyMarkers : analysis.dailyMarkers
+    )
       .filter((m) => m.time >= firstTime)
       .sort((a, b) => a.time.localeCompare(b.time));
 

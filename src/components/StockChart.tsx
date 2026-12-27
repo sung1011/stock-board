@@ -34,7 +34,7 @@ interface StockChartProps {
   onBacktestEntryDate: (entryDate: string) => void;
 }
 
-type RangePreset = '3M' | '6M' | '1Y' | 'ALL';
+type RangePreset = '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'ALL';
 
 interface UnifiedBar {
   time: string;
@@ -133,8 +133,10 @@ export function StockChart({
   }, [contextMenu]);
 
   const activeMarkers = useMemo(() => {
-    return timeframe === 'daily' ? analysis.dailyMarkers : analysis.weeklyMarkers;
-  }, [analysis.dailyMarkers, analysis.weeklyMarkers, timeframe]);
+    if (timeframe === 'daily') return analysis.dailyMarkers;
+    if (timeframe === 'monthly') return analysis.monthlyMarkers;
+    return analysis.weeklyMarkers;
+  }, [analysis.dailyMarkers, analysis.weeklyMarkers, analysis.monthlyMarkers, timeframe]);
 
   const markersByDate = useMemo(() => {
     const map = new Map<string, SignalMarker[]>();
@@ -178,13 +180,14 @@ export function StockChart({
         };
       });
     }
-    return analysis.weeklyBars.map((b, idx) => ({
+    const sourceBars = timeframe === 'monthly' ? analysis.monthlyBars : analysis.weeklyBars;
+    return sourceBars.map((b, idx) => ({
       time: b.time,
       open: b.open,
       high: b.high,
       low: b.low,
       close: b.close,
-      prevClose: idx > 0 ? analysis.weeklyBars[idx - 1].close : null,
+      prevClose: idx > 0 ? sourceBars[idx - 1].close : null,
       volume: b.volume,
       volMa5: b.volMa5,
       ma1: b.ma5,
@@ -202,7 +205,7 @@ export function StockChart({
       macdDea: b.macdDea,
       macdHist: b.macdHist,
     }));
-  }, [analysis.dailyBars, analysis.weeklyBars, timeframe, priceMode]);
+  }, [analysis.dailyBars, analysis.weeklyBars, analysis.monthlyBars, timeframe, priceMode]);
 
   const quantiles = useMemo(() => {
     const pbs = seriesBars.map((b) => b.pb).filter((v): v is number => v !== null && v > 0);
@@ -820,8 +823,10 @@ export function StockChart({
     const total = seriesBars.length;
     const countMap: Record<RangePreset, number> =
       timeframe === 'daily'
-        ? { '3M': 66, '6M': 132, '1Y': 250, ALL: total }
-        : { '3M': 26, '6M': 52, '1Y': 104, ALL: total };
+        ? { '3M': 66, '6M': 132, '1Y': 250, '3Y': total, '5Y': total, ALL: total }
+        : timeframe === 'weekly'
+          ? { '3M': 26, '6M': 52, '1Y': 104, '3Y': 156, '5Y': 260, ALL: total }
+          : { '3M': 60, '6M': 60, '1Y': 12, '3Y': 36, '5Y': 60, ALL: total };
     const showBars = Math.min(total, countMap[rangePreset]);
     chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, total - showBars),
@@ -912,7 +917,7 @@ export function StockChart({
     if (!focusDate || !chartRef.current || seriesBars.length === 0) return;
     const idx = seriesBars.findIndex((b) => b.time >= focusDate);
     if (idx >= 0) {
-      const span = timeframe === 'daily' ? 45 : 24;
+      const span = timeframe === 'daily' ? 45 : timeframe === 'weekly' ? 24 : 12;
       chartRef.current.timeScale().setVisibleLogicalRange({
         from: Math.max(0, idx - span),
         to: Math.min(seriesBars.length + 5, idx + span),
@@ -1022,6 +1027,14 @@ export function StockChart({
             >
               周线
             </button>
+            <button
+              id="btn-tf-monthly"
+              type="button"
+              className={`seg-btn ${timeframe === 'monthly' ? 'active' : ''}`}
+              onClick={() => onTimeframeChange('monthly')}
+            >
+              月线
+            </button>
           </div>
 
           {timeframe === 'daily' && (
@@ -1046,16 +1059,29 @@ export function StockChart({
           )}
 
           <div className="segmented" aria-label="时间跨度">
-            {(['3M', '6M', '1Y', 'ALL'] as RangePreset[]).map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className={`seg-btn ${rangePreset === preset ? 'active' : ''}`}
-                onClick={() => setRangePreset(preset)}
-              >
-                {preset === 'ALL' ? '全部' : preset}
-              </button>
-            ))}
+            {(timeframe === 'monthly'
+              ? (['1Y', '3Y', '5Y', 'ALL'] as RangePreset[])
+              : (['3M', '6M', '1Y', 'ALL'] as RangePreset[])
+            ).map((preset) => {
+              const activePreset: RangePreset =
+                timeframe === 'monthly'
+                  ? rangePreset === '3M' || rangePreset === '6M'
+                    ? '5Y'
+                    : rangePreset
+                  : rangePreset === '3Y' || rangePreset === '5Y'
+                    ? '6M'
+                    : rangePreset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`seg-btn ${activePreset === preset ? 'active' : ''}`}
+                  onClick={() => setRangePreset(preset)}
+                >
+                  {preset === 'ALL' ? '全部' : preset}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -1228,8 +1254,8 @@ export function StockChart({
             >
               <div className="chart-ctx-header mono">
                 <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {contextMenu.bar.time}
-                  {timeframe === 'weekly' ? ' 周线' : ''}
+                  {timeframe === 'monthly' ? contextMenu.bar.time.slice(0, 7) : contextMenu.bar.time}
+                  {timeframe === 'weekly' ? ' 周线' : timeframe === 'monthly' ? ' 月线' : ''}
                 </span>
                 <span>收 {contextMenu.bar.close.toFixed(2)}</span>
                 {contextMenu.bar.dy !== null && (

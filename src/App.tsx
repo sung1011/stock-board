@@ -26,6 +26,7 @@ import {
   formatSymbol,
   getAShareMarketSession,
   mergeDailyWithLiveQuote,
+  mergeMonthlyWithLiveQuote,
   mergeWeeklyWithLiveQuote,
 } from './services/marketData';
 import {
@@ -357,6 +358,7 @@ export function App() {
               quote: q,
               dailyBars: mergeDailyWithLiveQuote(existing.dailyBars, q),
               weeklyBars: mergeWeeklyWithLiveQuote(existing.weeklyBars, q),
+              monthlyBars: mergeMonthlyWithLiveQuote(existing.monthlyBars ?? [], q),
               fetchedAt: Date.now(),
             };
           }
@@ -821,7 +823,7 @@ export function App() {
               <div className="segmented">
                 <button
                   type="button"
-                  className={`seg-btn ${timeframe !== 'weekly' ? 'active' : ''}`}
+                  className={`seg-btn ${timeframe !== 'weekly' && timeframe !== 'monthly' ? 'active' : ''}`}
                   onClick={() => setTimeframe('daily')}
                 >
                   日线
@@ -832,6 +834,13 @@ export function App() {
                   onClick={() => setTimeframe('weekly')}
                 >
                   周线
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${timeframe === 'monthly' ? 'active' : ''}`}
+                  onClick={() => setTimeframe('monthly')}
+                >
+                  月线
                 </button>
               </div>
             </div>

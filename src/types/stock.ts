@@ -1,6 +1,6 @@
 export type MarketPrefix = 'sh' | 'sz' | 'bj';
 
-export type Timeframe = 'intraday' | 'intraday5d' | 'daily' | 'weekly';
+export type Timeframe = 'intraday' | 'intraday5d' | 'daily' | 'weekly' | 'monthly';
 export type PriceMode = 'qfq' | 'raw';
 
 export interface StrategyParams {
@@ -110,6 +110,7 @@ export interface StockMarketBundle {
   quote: LiveQuote;
   dailyBars: DailyBar[];
   weeklyBars: RawKlineBar[];
+  monthlyBars: RawKlineBar[];
   dividends: DividendRecord[];
   valuations: ValuationPoint[];
   bondYields: BondYieldPoint[];
@@ -262,8 +263,10 @@ export interface StockAnalysis {
   quote: LiveQuote;
   dailyBars: EnrichedBar[];
   weeklyBars: WeeklyEnrichedBar[];
+  monthlyBars: WeeklyEnrichedBar[];
   dailyMarkers: SignalMarker[];
   weeklyMarkers: SignalMarker[];
+  monthlyMarkers: SignalMarker[];
   orderPlan: LiveOrderPlan;
   stats: SimulationStats;
   dividends: DividendRecord[];

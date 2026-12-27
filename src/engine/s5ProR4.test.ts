@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
+import { mergeMonthlyWithLiveQuote, trimNegativeQfqPrefix } from '../services/marketData';
 import {
   buildLadderLevels,
   calcRollingTtmDividend,
   computeLiveOrderPlan,
   enrichDailyBars,
+  enrichMonthlyBars,
+  mapDailyMarkersToMonthly,
   mapDailyMarkersToWeekly,
   simulateS5ProR4,
 } from './s5ProR4';
@@ -306,5 +309,77 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(last.macdDif).not.toBeNull();
     expect(last.macdDea).not.toBeNull();
     expect(last.macdHist).not.toBeNull();
+  });
+
+  it('trims pre-positive qfq monthly bars, merges live quote by YYYY-MM, enriches monthly MAs, and merges same-month markers', () => {
+    const rawRows = [
+      ['2007-04-30', '2.0', '2.5', '3.0', '1.8', '1000'], // early bull peak > 0
+      ['2008-10-31', '-1.2', '-1.5', '-0.8', '-2.0', '1000'], // negative qfq bar!
+      ['2025-01-31', '48.0', '49.0', '50.0', '47.5', '120000'],
+      ['2025-02-28', '49.0', '50.5', '51.2', '48.8', '110000'],
+      ['2025-03-31', '50.5', '52.0', '52.8', '50.1', '130000'],
+      ['2025-04-30', '52.0', '51.0', '53.0', '50.4', '125000'],
+      ['2025-05-30', '51.0', '53.0', '53.5', '50.8', '140000'],
+    ];
+    const trimmed = trimNegativeQfqPrefix(rawRows);
+    expect(trimmed).toHaveLength(5);
+    expect(trimmed[0][0]).toBe('2025-01-31');
+
+    const monthlyRaw: RawKlineBar[] = trimmed.map((r) => ({
+      time: r[0],
+      open: Number(r[1]),
+      close: Number(r[2]),
+      high: Number(r[3]),
+      low: Number(r[4]),
+      volume: Number(r[5]),
+    }));
+
+    const liveSameMonth: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 54.2,
+      prevClose: 53.0,
+      open: 53.1,
+      high: 54.6,
+      low: 52.9,
+      volume: 10000,
+      amountWan: 54000,
+      change: 1.2,
+      changePct: 2.26,
+      turnoverRate: 0.4,
+      peTtm: 10,
+      pb: 0.95,
+      dyTtm: 4.9,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 58.3,
+      limitDown: 47.7,
+      volRatio: 1,
+      high52w: 60,
+      low52w: 40,
+      timestamp: '2025-05-31 15:00:00',
+      tradeDate: '2025-05-31',
+    };
+    const merged = mergeMonthlyWithLiveQuote(monthlyRaw, liveSameMonth);
+    expect(merged).toHaveLength(5);
+    expect(merged[4].close).toBe(54.2);
+    expect(merged[4].high).toBe(54.6);
+
+    const enriched = enrichMonthlyBars(merged, [{ exDate: '2024-09-10', cashPerShare: 2.5 }], liveSameMonth);
+    expect(enriched[4].ma5).not.toBeNull();
+    expect(enriched[4].dy).not.toBeNull();
+
+    const mapped = mapDailyMarkersToMonthly(
+      [
+        { time: '2025-05-08', kind: 'B_S5', shortLabel: 'B1', title: 'L1', rawPrice: 51, qfqPrice: 51, detail: 'L1' },
+        { time: '2025-05-19', kind: 'B_S5', shortLabel: 'B2', title: 'L2', rawPrice: 48, qfqPrice: 48, detail: 'L2' },
+        { time: '2025-05-27', kind: 'S_S5', shortLabel: 'S', title: 'S', rawPrice: 53, qfqPrice: 53, detail: 'S' },
+      ],
+      merged,
+    );
+    expect(mapped).toHaveLength(2); // B1+B2 merged into 1 buy marker, S separate
+    expect(mapped.find((m) => m.kind === 'B_S5')?.shortLabel).toBe('B1/B2');
   });
 });
