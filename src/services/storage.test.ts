@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PORTFOLIO, STORAGE_KEY } from '../config/defaults';
+import { DEFAULT_CASH_POOL_INPUT_PREFS } from '../engine/cashPoolInput';
 import {
   DEFAULT_ALERT_SETTINGS,
   clearAllLocalStorage,
   loadAlertRecords,
   loadAlertSettings,
   loadBacktestRange,
+  loadCashPoolInputPrefs,
   loadPortfolioConfig,
   loadSeenReleaseVersion,
   loadThemePreference,
@@ -13,6 +15,7 @@ import {
   saveAlertRecords,
   saveAlertSettings,
   saveBacktestRange,
+  saveCashPoolInputPrefs,
   savePortfolioConfig,
   saveSeenReleaseVersion,
   saveThemePreference,
@@ -200,6 +203,41 @@ describe('storage clearAllLocalStorage', () => {
       // Clearing storage restores following system (dark)
       clearAllLocalStorage();
       expect(loadThemePreference()).toBe('dark');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves explicit zero sharedCash/cashFloor and persists/clears cash pool input prefs', () => {
+    const localStorageMock = createMemoryStorage();
+    vi.stubGlobal('window', { localStorage: localStorageMock });
+
+    try {
+      savePortfolioConfig({
+        ...structuredClone(DEFAULT_PORTFOLIO),
+        sharedCash: 0,
+        cashFloor: 0,
+      });
+      const loaded = loadPortfolioConfig();
+      expect(loaded.sharedCash).toBe(0);
+      expect(loaded.cashFloor).toBe(0);
+
+      expect(loadCashPoolInputPrefs()).toEqual(DEFAULT_CASH_POOL_INPUT_PREFS);
+      saveCashPoolInputPrefs({
+        mode: 'broker_cash',
+        otherStockValue: 35000,
+        mmfCash: 80000,
+        offExchangeCash: 50000,
+      });
+      expect(loadCashPoolInputPrefs()).toEqual({
+        mode: 'broker_cash',
+        otherStockValue: 35000,
+        mmfCash: 80000,
+        offExchangeCash: 50000,
+      });
+
+      clearAllLocalStorage();
+      expect(loadCashPoolInputPrefs()).toEqual(DEFAULT_CASH_POOL_INPUT_PREFS);
     } finally {
       vi.unstubAllGlobals();
     }

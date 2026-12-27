@@ -989,8 +989,8 @@ export function App() {
             onClick={() => setShowQuickHoldingsModal(true)}
             title={
               portfolioReserve.totalReservedCash > 0
-                ? `在途马丁救命子弹预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)} 万，R4 可动用富余现金 ${(portfolioReserve.availableR4Cash / 10000).toFixed(2)} 万 · 点击快速录入/对账持仓`
-                : '点击快速录入/对账共享现金池与当前持仓股数（自动反推已买档位）'
+                ? `在途马丁救命子弹预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)} 万，R4 可动用富余现金 ${(portfolioReserve.availableR4Cash / 10000).toFixed(2)} 万 · 点击照抄券商总资产/可用资金对账持仓`
+                : '点击直接照抄券商总资产 / 可用资金与持股数，自动算出现金池与已买档位'
             }
           >
             <div className="account-metric">

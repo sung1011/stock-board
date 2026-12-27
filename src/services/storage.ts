@@ -5,6 +5,12 @@ import {
   STORAGE_KEY,
   enforceCoreHoldings,
 } from '../config/defaults';
+import {
+  DEFAULT_CASH_POOL_INPUT_PREFS,
+  type CashPoolInputMode,
+  type CashPoolInputPrefs,
+  sanitizeMoney,
+} from '../engine/cashPoolInput';
 import type {
   AlertRecord,
   AlertSettings,
@@ -22,6 +28,12 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   browserNotifyEnabled: false,
   tailConfirmReminder: true,
 };
+
+function parseNonNegativeNumber(value: unknown, fallback: number): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, n) : fallback;
+}
 
 export function loadPortfolioConfig(): PortfolioConfig {
   try {
@@ -83,8 +95,8 @@ export function loadPortfolioConfig(): PortfolioConfig {
     if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);
 
     return {
-      sharedCash: Math.max(0, Number(parsed.sharedCash) || DEFAULT_PORTFOLIO.sharedCash),
-      cashFloor: Math.max(0, Number(parsed.cashFloor) || DEFAULT_PORTFOLIO.cashFloor),
+      sharedCash: parseNonNegativeNumber(parsed.sharedCash, DEFAULT_PORTFOLIO.sharedCash),
+      cashFloor: parseNonNegativeNumber(parsed.cashFloor, DEFAULT_PORTFOLIO.cashFloor),
       stocks: enforceCoreHoldings(validStocks),
       params: {
         ...DEFAULT_STRATEGY_PARAMS,
@@ -195,6 +207,43 @@ export function saveAlertRecords(records: AlertRecord[]): void {
 const SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
 const BACKTEST_RANGE_KEY = 's5_pro_r4_backtest_range_v1';
 const TRADE_JOURNAL_KEY = 's5_pro_r4_trade_journal_v1';
+const CASH_INPUT_PREFS_KEY = 's5_pro_r4_cash_input_prefs_v1';
+
+export function loadCashPoolInputPrefs(): CashPoolInputPrefs {
+  try {
+    const raw = window.localStorage.getItem(CASH_INPUT_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_CASH_POOL_INPUT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<CashPoolInputPrefs>;
+    const mode: CashPoolInputMode =
+      parsed.mode === 'broker_total' || parsed.mode === 'broker_cash' || parsed.mode === 'direct'
+        ? parsed.mode
+        : DEFAULT_CASH_POOL_INPUT_PREFS.mode;
+    return {
+      mode,
+      otherStockValue: sanitizeMoney(Number(parsed.otherStockValue) || 0),
+      mmfCash: sanitizeMoney(Number(parsed.mmfCash) || 0),
+      offExchangeCash: sanitizeMoney(Number(parsed.offExchangeCash) || 0),
+    };
+  } catch {
+    return { ...DEFAULT_CASH_POOL_INPUT_PREFS };
+  }
+}
+
+export function saveCashPoolInputPrefs(prefs: CashPoolInputPrefs): void {
+  try {
+    window.localStorage.setItem(
+      CASH_INPUT_PREFS_KEY,
+      JSON.stringify({
+        mode: prefs.mode,
+        otherStockValue: sanitizeMoney(prefs.otherStockValue),
+        mmfCash: sanitizeMoney(prefs.mmfCash),
+        offExchangeCash: sanitizeMoney(prefs.offExchangeCash),
+      }),
+    );
+  } catch {
+    // ignore
+  }
+}
 
 export interface PersistedBacktestRange {
   startDate: string; // YYYY-MM-DD
@@ -279,6 +328,7 @@ export function clearAllLocalStorage(): void {
     window.localStorage.removeItem(SEEN_RELEASE_KEY);
     window.localStorage.removeItem(BACKTEST_RANGE_KEY);
     window.localStorage.removeItem(TRADE_JOURNAL_KEY);
+    window.localStorage.removeItem(CASH_INPUT_PREFS_KEY);
   } catch {
     // ignore
   }

@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Database,
   Download,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
+import { suggestCashFloor } from '../engine/cashPoolInput';
 import type { CrossDeviceSyncPayload } from '../services/configSync';
 import { getMarketCacheStats, type MarketCacheStats } from '../services/marketCache';
 import type { PersistedBacktestRange } from '../services/storage';
@@ -58,6 +60,13 @@ export function PortfolioSettingsModal({
   const [clearingCache, setClearingCache] = useState(false);
   const [confirmInit, setConfirmInit] = useState(false);
   const [initializing, setInitializing] = useState(false);
+
+  const suggestedFloor = useMemo(() => suggestCashFloor(config.sharedCash), [config.sharedCash]);
+  const showFloorSuggestion =
+    suggestedFloor !== null &&
+    config.sharedCash > 0 &&
+    cashFloor > config.sharedCash &&
+    suggestedFloor < cashFloor;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -224,17 +233,38 @@ export function PortfolioSettingsModal({
                 </div>
 
                 <div className="field">
-                  <label htmlFor="set-cash-floor">
-                    现金保护红线（元 · 低于红线禁用「卖三留一」，改为全卖回血）
-                  </label>
+                  <div className="field-label-row">
+                    <label htmlFor="set-cash-floor">
+                      现金保护红线（元 · 低于红线禁用「卖三留一」，改为全卖回血）
+                    </label>
+                    <span className="mono field-wan-hint">≈ {(cashFloor / 10000).toFixed(2)} 万</span>
+                  </div>
                   <input
                     id="set-cash-floor"
                     type="number"
                     step={10000}
+                    min={0}
                     className="input"
                     value={cashFloor}
-                    onChange={(e) => setCashFloor(Number(e.target.value) || 0)}
+                    onChange={(e) => setCashFloor(Math.max(0, Number(e.target.value) || 0))}
                   />
+                  {showFloorSuggestion && suggestedFloor !== null && (
+                    <div id="cash-floor-suggestion" className="cash-floor-hint">
+                      <span>
+                        当前共享现金池（<strong className="mono">{(config.sharedCash / 10000).toFixed(2)} 万</strong>
+                        ）低于保护红线，将暂停卖三留一。
+                      </span>
+                      <button
+                        id="btn-apply-floor-suggestion"
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setCashFloor(suggestedFloor)}
+                      >
+                        <Sparkles size={12} />
+                        按 50% 设为 {(suggestedFloor / 10000).toFixed(2)} 万
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
