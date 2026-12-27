@@ -133,3 +133,21 @@ export function saveAlertRecords(records: AlertRecord[]): void {
     // ignore
   }
 }
+
+const SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
+
+export function loadSeenReleaseVersion(): string | null {
+  try {
+    return window.localStorage.getItem(SEEN_RELEASE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveSeenReleaseVersion(version: string): void {
+  try {
+    window.localStorage.setItem(SEEN_RELEASE_KEY, version);
+  } catch {
+    // ignore
+  }
+}

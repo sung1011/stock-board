@@ -1,6 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellRing, Check, Copy, Download, RotateCcw, Search, Trash2, Upload, Volume2, X } from 'lucide-react';
+import {
+  Bell,
+  BellRing,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
+import { APP_RELEASES, LATEST_RELEASE, isReleaseNew } from '../config/releases';
 import {
   getBrowserNotifyStatus,
   playAlertSound,
@@ -693,6 +709,7 @@ export function InstallPwaModal({
 interface AlertCenterModalProps {
   settings: AlertSettings;
   records: AlertRecord[];
+  seenReleaseBeforeOpen: string | null;
   onUpdateSettings: (next: AlertSettings) => void;
   onClearRecords: () => void;
   onJumpToIntraday: (code: string) => void;
@@ -702,12 +719,17 @@ interface AlertCenterModalProps {
 export function AlertCenterModal({
   settings,
   records,
+  seenReleaseBeforeOpen,
   onUpdateSettings,
   onClearRecords,
   onJumpToIntraday,
   onClose,
 }: AlertCenterModalProps) {
   const [notifyPerm, setNotifyPerm] = useState<BrowserNotifyStatus>(() => getBrowserNotifyStatus());
+  const [showReleaseHistory, setShowReleaseHistory] = useState(false);
+
+  const latestIsNew = isReleaseNew(LATEST_RELEASE.version, seenReleaseBeforeOpen);
+  const olderReleases = APP_RELEASES.slice(1);
 
   const handleToggleBrowserNotify = async (checked: boolean) => {
     if (!checked) {
@@ -730,12 +752,13 @@ export function AlertCenterModal({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="日内 B/S 穿线报警中心"
+        aria-label="通知中心与穿线报警"
       >
         <div className="panel-header">
           <h2 className="panel-title">
             <BellRing size={15} />
-            日内 B/S 穿线报警中心
+            通知中心
+            <span className="badge badge-neutral mono">{LATEST_RELEASE.version}</span>
           </h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
@@ -743,6 +766,62 @@ export function AlertCenterModal({
         </div>
 
         <div className="modal-body">
+          {/* App Release One-Sentence Summary Card */}
+          <div id="release-update-card" className={`release-update-card ${latestIsNew ? 'is-new' : ''}`}>
+            <div className="release-update-top">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Sparkles size={13} style={{ color: latestIsNew ? 'var(--buy-color)' : 'var(--text-muted)' }} />
+                <strong style={{ fontSize: 12.5 }}>最新版本更新</strong>
+                <span className="badge badge-neutral mono">{LATEST_RELEASE.version}</span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {LATEST_RELEASE.date}
+                </span>
+                {latestIsNew && (
+                  <span id="badge-release-new" className="badge badge-buy-solid">
+                    NEW
+                  </span>
+                )}
+              </div>
+
+              {olderReleases.length > 0 && (
+                <button
+                  id="btn-toggle-release-history"
+                  type="button"
+                  className="sector-mini-action"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                  onClick={() => setShowReleaseHistory((v) => !v)}
+                >
+                  {showReleaseHistory ? (
+                    <>
+                      收起历史 <ChevronUp size={11} />
+                    </>
+                  ) : (
+                    <>
+                      历史更新 ({olderReleases.length}) <ChevronDown size={11} />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div id="release-latest-summary" className="release-update-summary">
+              {LATEST_RELEASE.summary}
+            </div>
+
+            {showReleaseHistory && (
+              <div className="release-history-list">
+                {olderReleases.map((rel) => (
+                  <div key={rel.version} className="release-history-item">
+                    <span className="mono" style={{ fontWeight: 600, color: 'var(--text-muted)', flexShrink: 0 }}>
+                      {rel.version}
+                    </span>
+                    <span>{rel.summary}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="diag-box" style={{ fontSize: 12 }}>
             全持仓（2~8 只）统一监控：只要任意持仓现价<strong>下穿买点 B-L1~L4</strong>或<strong>上穿止盈 S</strong>即刻触发提醒（同股同档位当日去重；盘中不对 MA60 假破位报警）。电脑或手机保持页面打开即可自动生效。
           </div>

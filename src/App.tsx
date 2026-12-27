@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
+import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
 import { playAlertSound, sendBrowserNotification } from './services/alerts';
@@ -33,10 +34,12 @@ import {
   loadAlertRecords,
   loadAlertSettings,
   loadPortfolioConfig,
+  loadSeenReleaseVersion,
   loadThemePreference,
   saveAlertRecords,
   saveAlertSettings,
   savePortfolioConfig,
+  saveSeenReleaseVersion,
   saveThemePreference,
 } from './services/storage';
 import { HoldingsRail } from './components/HoldingsRail';
@@ -100,6 +103,8 @@ export function App() {
   const [alertSettings, setAlertSettings] = useState<AlertSettings>(() => loadAlertSettings());
   const [alertRecords, setAlertRecords] = useState<AlertRecord[]>(() => loadAlertRecords());
   const [bannerAlert, setBannerAlert] = useState<AlertRecord | null>(null);
+  const [seenReleaseVersion, setSeenReleaseVersion] = useState<string | null>(() => loadSeenReleaseVersion());
+  const [seenReleaseBeforeOpen, setSeenReleaseBeforeOpen] = useState<string | null>(null);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showRemoveModal, setShowRemoveModal] = useState(false);
@@ -689,18 +694,31 @@ export function App() {
               type="button"
               className="btn btn-icon alert-bell-btn"
               onClick={() => {
+                setSeenReleaseBeforeOpen(seenReleaseVersion);
+                if (hasUnseenRelease(seenReleaseVersion)) {
+                  setSeenReleaseVersion(LATEST_RELEASE.version);
+                  saveSeenReleaseVersion(LATEST_RELEASE.version);
+                }
                 setShowAlertModal(true);
                 setAlertRecords((prev) => prev.map((r) => ({ ...r, read: true })));
               }}
-              title={alertSettings.enabled ? '日内 B/S 穿线报警中心（已开启）' : '日内 B/S 穿线报警中心（已暂停）'}
-              aria-label="穿线报警中心"
+              title={
+                hasUnseenRelease(seenReleaseVersion)
+                  ? `通知中心（有新版本更新 ${LATEST_RELEASE.version}）`
+                  : alertSettings.enabled
+                    ? '通知中心与穿线报警（已开启）'
+                    : '通知中心与穿线报警（已暂停）'
+              }
+              aria-label="通知中心"
             >
               {alertSettings.enabled ? <BellRing size={14} /> : <Bell size={14} />}
-              {alertRecords.filter((r) => !r.read).length > 0 && (
+              {alertRecords.filter((r) => !r.read).length > 0 ? (
                 <span className="alert-unread-dot">
                   {alertRecords.filter((r) => !r.read).length}
                 </span>
-              )}
+              ) : hasUnseenRelease(seenReleaseVersion) ? (
+                <span id="alert-update-red-dot" className="alert-red-dot" aria-label="有新更新" />
+              ) : null}
             </button>
 
             <button
@@ -1120,6 +1138,7 @@ export function App() {
         <AlertCenterModal
           settings={alertSettings}
           records={alertRecords}
+          seenReleaseBeforeOpen={seenReleaseBeforeOpen}
           onUpdateSettings={(next) => setAlertSettings(next)}
           onClearRecords={() => {
             seenAlertIdsRef.current.clear();

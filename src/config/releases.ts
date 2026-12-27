@@ -1,0 +1,61 @@
+export interface ReleaseNote {
+  version: string;
+  date: string;
+  /** Concise one-sentence summary of what changed in this update */
+  summary: string;
+}
+
+/**
+ * Newest-first changelog entries.
+ * Whenever a new user-facing update ships, prepend a single-sentence entry here
+ * so the Notification Bell displays an unread red dot until opened.
+ */
+export const APP_RELEASES: ReleaseNote[] = [
+  {
+    version: 'v1.6',
+    date: '2026-12-27',
+    summary: '新增版本更新红点通知与一句话更新说明，并在顶部及持仓卡片补齐「减股」移出入口。',
+  },
+  {
+    version: 'v1.5',
+    date: '2026-12-27',
+    summary: '新增「板块日内」视图，支持申万 31 行业与 22 个红利/风口主题涨幅榜、多线分时对比及 Top 6 缩略墙。',
+  },
+  {
+    version: 'v1.4',
+    date: '2026-12-27',
+    summary: '优化日/周线悬停体验：悬停 B/S 买卖日时原地替换均线与副图指标行，彻底消除图表跳动。',
+  },
+  {
+    version: 'v1.3',
+    date: '2026-12-27',
+    summary: '新增分时与 5 日日内线，支持在分时图画出 B/S 挂单线、穿线点位标记与盘中声音/通知报警。',
+  },
+  {
+    version: 'v1.2',
+    date: '2026-12-27',
+    summary: '副图底部新增股息率/PB/股债利差/估值温度/PE/MACD 切换页签，并升级图标与手机 PWA 支持。',
+  },
+];
+
+export const LATEST_RELEASE: ReleaseNote = APP_RELEASES[0];
+
+/**
+ * Returns true if the user has not yet viewed the latest app release.
+ */
+export function hasUnseenRelease(seenVersion: string | null): boolean {
+  if (!LATEST_RELEASE) return false;
+  return seenVersion !== LATEST_RELEASE.version;
+}
+
+/**
+ * Checks whether a specific release note is newer than the user's last-seen version.
+ */
+export function isReleaseNew(version: string, seenVersion: string | null): boolean {
+  if (!seenVersion) return version === LATEST_RELEASE.version;
+  const targetIdx = APP_RELEASES.findIndex((r) => r.version === version);
+  const seenIdx = APP_RELEASES.findIndex((r) => r.version === seenVersion);
+  if (targetIdx < 0) return false;
+  if (seenIdx < 0) return targetIdx === 0;
+  return targetIdx < seenIdx;
+}
