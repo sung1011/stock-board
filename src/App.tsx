@@ -20,6 +20,13 @@ import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
 import { playAlertSound, sendBrowserNotification } from './services/alerts';
 import {
+  evaluateBundleCacheFreshness,
+  loadCachedStockBundle,
+  saveCachedStockBundle,
+  type CachedBundleRecord,
+} from './services/marketCache';
+import {
+  clearAllMarketCaches,
   fetchIntradayBundle,
   fetchLiveQuotes,
   fetchStockBundle,
@@ -61,6 +68,7 @@ import type {
   AlertRecord,
   AlertSettings,
   IntradayBundle,
+  LiveQuote,
   PortfolioConfig,
   PriceMode,
   StockAnalysis,
@@ -98,6 +106,7 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
+  const [cacheBootSummary, setCacheBootSummary] = useState<string | null>(null);
   const [sessionInfo, setSessionInfo] = useState(() => getAShareMarketSession());
 
   const [alertSettings, setAlertSettings] = useState<AlertSettings>(() => loadAlertSettings());
@@ -123,11 +132,16 @@ export function App() {
   const prevPricesRef = useRef<Record<string, number>>({});
   const seenAlertIdsRef = useRef<Set<string>>(new Set(loadAlertRecords().map((r) => r.id)));
   const configRef = useRef(config);
+  const bundlesRef = useRef(bundles);
   const alertSettingsRef = useRef(alertSettings);
 
   useEffect(() => {
     configRef.current = config;
   }, [config]);
+
+  useEffect(() => {
+    bundlesRef.current = bundles;
+  }, [bundles]);
 
   useEffect(() => {
     alertSettingsRef.current = alertSettings;
@@ -273,27 +287,99 @@ export function App() {
     [],
   );
 
-  // Load full K-line + dividend bundles for any stocks not yet fetched
+  const lastCachePersistRef = useRef<number>(0);
+
+  // Load stock bundles with IndexedDB SWR cache:
+  // 1. Hydrate cached K-lines/dividends/valuations immediately (<100ms cold start)
+  // 2. Fetch 1 lightweight batch live quote
+  // 3. Same trading day & consistent prevClose -> merge live quote only (0 historical K-line requests)
+  // 4. New trading day / unseen ex-dividend / cache miss -> fetch full bundle & persist to IndexedDB
   const loadMissingBundles = useCallback(
-    async (stocks: StockPosition[], forceAll = false) => {
+    async (stocks: StockPosition[], forceAll = false, bypassCache = false) => {
       setRefreshing(true);
       setLoadError(null);
       try {
-        const targets = forceAll ? stocks : stocks.filter((s) => !bundles[s.code]);
+        const targets = forceAll ? stocks : stocks.filter((s) => !bundlesRef.current[s.code]);
         if (targets.length === 0) {
           setRefreshing(false);
           return;
         }
-        const quotesMap = await fetchLiveQuotes(targets).catch(() => ({} as Record<string, never>));
+
+        const cachedMap = new Map<string, CachedBundleRecord | null>();
+        if (!bypassCache) {
+          const cachedEntries = await Promise.all(
+            targets.map(async (s) => {
+              const sym = formatSymbol(s.code, s.market);
+              const rec = await loadCachedStockBundle(sym);
+              return [s.code, rec] as const;
+            }),
+          );
+          const instantBundles: Record<string, StockMarketBundle> = {};
+          for (const [code, rec] of cachedEntries) {
+            cachedMap.set(code, rec);
+            if (rec?.bundle) {
+              instantBundles[code] = rec.bundle;
+            }
+          }
+          if (Object.keys(instantBundles).length > 0) {
+            setBundles((prev) => ({ ...prev, ...instantBundles }));
+            setLoadingInitial(false);
+            setLastSyncTime((prev) => prev || '本地缓存');
+          }
+        }
+
+        const quotesMap = await fetchLiveQuotes(targets).catch(() => ({} as Record<string, LiveQuote>));
+        const sess = getAShareMarketSession();
+        setSessionInfo(sess);
+        const nowMs = Date.now();
+
+        let hitCount = 0;
+        let netCount = 0;
+        let offlineCount = 0;
         const fetched = await Promise.all(
           targets.map(async (s) => {
             const sym = formatSymbol(s.code, s.market);
-            const bundle = await fetchStockBundle(s.code, s.market, quotesMap[sym]);
-            return [s.code, bundle] as const;
+            const liveQuote = quotesMap[sym];
+            const cachedRec = cachedMap.get(s.code) ?? null;
+            const decision = bypassCache
+              ? 'miss'
+              : evaluateBundleCacheFreshness(cachedRec, liveQuote, nowMs, sess.isTrading);
+
+            if (decision === 'fresh_merge_quote' && cachedRec && liveQuote) {
+              hitCount++;
+              const existing = cachedRec.bundle;
+              const merged: StockMarketBundle = {
+                ...existing,
+                name: liveQuote.name || existing.name,
+                quote: liveQuote,
+                dailyBars: mergeDailyWithLiveQuote(existing.dailyBars, liveQuote),
+                weeklyBars: mergeWeeklyWithLiveQuote(existing.weeklyBars, liveQuote),
+                monthlyBars: mergeMonthlyWithLiveQuote(existing.monthlyBars ?? [], liveQuote),
+                fetchedAt: nowMs,
+              };
+              await saveCachedStockBundle(merged);
+              return [s.code, merged] as const;
+            }
+
+            if (decision === 'offline_fallback' && cachedRec) {
+              offlineCount++;
+              return [s.code, cachedRec.bundle] as const;
+            }
+
+            try {
+              const bundle = await fetchStockBundle(s.code, s.market, liveQuote);
+              netCount++;
+              return [s.code, bundle] as const;
+            } catch (err) {
+              if (cachedRec?.bundle) {
+                offlineCount++;
+                return [s.code, cachedRec.bundle] as const;
+              }
+              throw err;
+            }
           }),
         );
-        const sess = getAShareMarketSession();
-        setSessionInfo(sess);
+
         setBundles((prev) => {
           const next = { ...prev };
           for (const [code, b] of fetched) {
@@ -302,7 +388,20 @@ export function App() {
           evaluateAlertsForBundles(next, sess);
           return next;
         });
-        setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+        lastCachePersistRef.current = nowMs;
+        if (hitCount > 0 && netCount === 0) {
+          setCacheBootSummary(`本次命中缓存 ${hitCount} 只（0 次历史 K 线全量拉取）`);
+        } else if (offlineCount > 0 && netCount === 0 && hitCount === 0) {
+          setCacheBootSummary(`本次离线回退缓存 ${offlineCount} 只`);
+        } else if (hitCount > 0 && netCount > 0) {
+          setCacheBootSummary(`本次缓存命中 ${hitCount} 只 · 增量刷新 ${netCount} 只`);
+        } else if (netCount > 0) {
+          setCacheBootSummary(`本次全量拉取 ${netCount} 只并已写入本地缓存`);
+        }
+        const allOfflineFallback = offlineCount === targets.length && targets.length > 0;
+        setLastSyncTime(
+          allOfflineFallback ? '离线缓存' : new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+        );
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : '行情数据拉取失败，请点击刷新重试');
       } finally {
@@ -310,7 +409,7 @@ export function App() {
         setRefreshing(false);
       }
     },
-    [bundles, evaluateAlertsForBundles],
+    [evaluateAlertsForBundles],
   );
 
   // Initial load on mount
@@ -337,7 +436,7 @@ export function App() {
     };
   }, [timeframe, activeSelectedCode]);
 
-  // Fast batch real-time quote refresh (merges into existing daily & weekly bars, refreshes active intraday, checks alerts)
+  // Fast batch real-time quote refresh (merges into existing daily/weekly/monthly bars, refreshes active intraday, checks alerts)
   const refreshLiveQuotes = useCallback(async () => {
     if (config.stocks.length === 0) return;
     setRefreshing(true);
@@ -345,27 +444,42 @@ export function App() {
     setSessionInfo(sess);
     try {
       const quotesMap = await fetchLiveQuotes(config.stocks);
-      setBundles((prev) => {
-        const next = { ...prev };
-        for (const s of config.stocks) {
-          const sym = formatSymbol(s.code, s.market);
-          const q = quotesMap[sym];
-          const existing = prev[s.code];
-          if (q && existing) {
-            next[s.code] = {
-              ...existing,
-              name: q.name || existing.name,
-              quote: q,
-              dailyBars: mergeDailyWithLiveQuote(existing.dailyBars, q),
-              weeklyBars: mergeWeeklyWithLiveQuote(existing.weeklyBars, q),
-              monthlyBars: mergeMonthlyWithLiveQuote(existing.monthlyBars ?? [], q),
-              fetchedAt: Date.now(),
-            };
+      const nowMs = Date.now();
+      const shouldPersist = nowMs - lastCachePersistRef.current >= 60_000;
+      const refreshedByCode: Record<string, StockMarketBundle> = {};
+      const prevBundles = bundlesRef.current;
+
+      for (const s of config.stocks) {
+        const sym = formatSymbol(s.code, s.market);
+        const q = quotesMap[sym];
+        const existing = prevBundles[s.code];
+        if (q && existing) {
+          refreshedByCode[s.code] = {
+            ...existing,
+            name: q.name || existing.name,
+            quote: q,
+            dailyBars: mergeDailyWithLiveQuote(existing.dailyBars, q),
+            weeklyBars: mergeWeeklyWithLiveQuote(existing.weeklyBars, q),
+            monthlyBars: mergeMonthlyWithLiveQuote(existing.monthlyBars ?? [], q),
+            fetchedAt: nowMs,
+          };
+        }
+      }
+
+      const refreshedList = Object.values(refreshedByCode);
+      if (refreshedList.length > 0) {
+        setBundles((prev) => {
+          const next = { ...prev, ...refreshedByCode };
+          evaluateAlertsForBundles(next, sess);
+          return next;
+        });
+        if (shouldPersist) {
+          lastCachePersistRef.current = nowMs;
+          for (const b of refreshedList) {
+            void saveCachedStockBundle(b);
           }
         }
-        evaluateAlertsForBundles(next, sess);
-        return next;
-      });
+      }
       if (timeframe === 'intraday' || timeframe === 'intraday5d') {
         const pos = config.stocks.find((s) => s.code === activeSelectedCode);
         if (pos) {
@@ -380,6 +494,13 @@ export function App() {
       setRefreshing(false);
     }
   }, [config.stocks, evaluateAlertsForBundles, timeframe, activeSelectedCode, loadIntradayForCode]);
+
+  const handleClearMarketCache = useCallback(async () => {
+    await clearAllMarketCaches();
+    setIntradayMap({});
+    await loadMissingBundles(configRef.current.stocks, true, true);
+    notify('已清空本地行情缓存并重新全量同步');
+  }, [loadMissingBundles, notify]);
 
   // Auto-poll: 15s on intraday during trading hours, 30s on K-line during trading hours, 90s outside
   useEffect(() => {
@@ -1099,8 +1220,14 @@ export function App() {
           config={config}
           onSave={(next) => {
             setConfig(next);
+            const hasUnloaded = next.stocks.some((s) => !bundles[s.code]);
+            if (hasUnloaded) {
+              void loadMissingBundles(next.stocks, false);
+            }
             notify('已更新共享现金池与 S5-Pro × R4 参数');
           }}
+          cacheBootSummary={cacheBootSummary}
+          onClearMarketCache={handleClearMarketCache}
           onClose={() => setShowSettingsModal(false)}
         />
       )}

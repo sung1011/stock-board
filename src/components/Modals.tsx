@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Database,
   Download,
   RotateCcw,
   Search,
@@ -23,6 +24,7 @@ import {
   requestBrowserNotifyPermission,
   type BrowserNotifyStatus,
 } from '../services/alerts';
+import { getMarketCacheStats, type MarketCacheStats } from '../services/marketCache';
 import { POPULAR_DIVIDEND_STOCKS, inferMarket, searchAStocks } from '../services/marketData';
 import type {
   AlertRecord,
@@ -305,11 +307,19 @@ export function MorningReportModal({ reportText, onClose }: MorningReportModalPr
 
 interface PortfolioSettingsModalProps {
   config: PortfolioConfig;
+  cacheBootSummary: string | null;
   onSave: (next: PortfolioConfig) => void;
+  onClearMarketCache: () => Promise<void>;
   onClose: () => void;
 }
 
-export function PortfolioSettingsModal({ config, onSave, onClose }: PortfolioSettingsModalProps) {
+export function PortfolioSettingsModal({
+  config,
+  cacheBootSummary,
+  onSave,
+  onClearMarketCache,
+  onClose,
+}: PortfolioSettingsModalProps) {
   const [sharedCash, setSharedCash] = useState(config.sharedCash);
   const [cashFloor, setCashFloor] = useState(config.cashFloor);
   const [steps, setSteps] = useState<[number, number, number, number]>([
@@ -325,6 +335,29 @@ export function PortfolioSettingsModal({ config, onSave, onClose }: PortfolioSet
   const [dyR4Buy, setDyR4Buy] = useState(Number((config.params.dyR4Buy * 100).toFixed(2)));
   const [dyR4Sell, setDyR4Sell] = useState(Number((config.params.dyR4Sell * 100).toFixed(2)));
   const [importError, setImportError] = useState<string | null>(null);
+  const [cacheStats, setCacheStats] = useState<MarketCacheStats | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getMarketCacheStats().then((stats) => {
+      if (active) setCacheStats(stats);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleClearCache = async () => {
+    setClearingCache(true);
+    try {
+      await onClearMarketCache();
+      const stats = await getMarketCacheStats();
+      setCacheStats(stats);
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const handleApply = () => {
     onSave({
@@ -505,6 +538,63 @@ export function PortfolioSettingsModal({ config, onSave, onClose }: PortfolioSet
                 onChange={(e) => setDyR4Sell(Number(e.target.value) || 0)}
               />
             </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '9px 11px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Database size={13} />
+                本地行情缓存（IndexedDB）
+              </div>
+              <div
+                id="market-cache-status"
+                className="mono"
+                style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}
+              >
+                {!cacheStats
+                  ? '正在检测本地缓存...'
+                  : !cacheStats.supported
+                    ? '当前浏览器不支持 IndexedDB，每次打开将全量拉取'
+                    : cacheStats.bundleCount > 0
+                      ? `已缓存 ${cacheStats.bundleCount} 只股票${
+                          cacheStats.extendedCount > 0 ? ` + ${cacheStats.extendedCount} 只5年回测库` : ''
+                        } · 约 ${Math.max(1, cacheStats.approxKb)} KB${
+                          cacheBootSummary ? ` · ${cacheBootSummary}` : ' · 同交易日二次打开秒开'
+                        }`
+                      : '暂无本地行情缓存（将在首次同步后自动写入）'}
+              </div>
+            </div>
+            <button
+              id="btn-clear-market-cache"
+              type="button"
+              className="btn btn-sm"
+              disabled={clearingCache}
+              onClick={() => void handleClearCache()}
+            >
+              <Trash2 size={12} />
+              {clearingCache ? '全量重拉中...' : '清空缓存并重拉'}
+            </button>
           </div>
 
           <div

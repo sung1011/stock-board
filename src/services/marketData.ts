@@ -12,6 +12,14 @@ import type {
   StockPosition,
   ValuationPoint,
 } from '../types/stock';
+import {
+  clearPersistentMarketCache,
+  loadCachedBondYields,
+  loadCachedExtendedDaily,
+  saveCachedBondYields,
+  saveCachedExtendedDaily,
+  saveCachedStockBundle,
+} from './marketCache';
 
 export function inferMarket(code: string): MarketPrefix {
   const clean = code.trim();
@@ -178,6 +186,30 @@ function parseKlineArray(rows?: string[][]): RawKlineBar[] {
   return bars;
 }
 
+const IFZQ_BASES = [
+  'https://proxy.finance.qq.com/ifzqgtimg',
+  'https://web.ifzq.gtimg.cn',
+] as const;
+
+export async function fetchIfzqJson<T>(paths: string[]): Promise<T> {
+  let lastError: Error | null = null;
+  for (const base of IFZQ_BASES) {
+    for (const path of paths) {
+      try {
+        const res = await fetch(`${base}${path}`);
+        if (!res.ok) {
+          lastError = new Error(`行情接口返回异常 (${res.status})`);
+          continue;
+        }
+        return (await res.json()) as T;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error('行情网络请求失败');
+      }
+    }
+  }
+  throw lastError ?? new Error('行情接口请求失败');
+}
+
 async function fetchTencentKline(
   symbol: string,
   period: 'day' | 'week' | 'month',
@@ -186,12 +218,11 @@ async function fetchTencentKline(
   startDate = '',
   endDate = '',
 ): Promise<RawKlineBar[]> {
-  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${symbol},${period},${startDate},${endDate},${count},${adjust}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`K线接口返回异常 (${res.status})`);
-  }
-  const json = (await res.json()) as TencentKlineResponse;
+  const param = `${symbol},${period},${startDate},${endDate},${count},${adjust}`;
+  const json = await fetchIfzqJson<TencentKlineResponse>([
+    `/appstock/app/newfqkline/get?param=${param}`,
+    `/appstock/app/fqkline/get?param=${param}`,
+  ]);
   const stockNode = json.data?.[symbol];
   if (!stockNode) return [];
   const key = `${adjust}${period}` as keyof typeof stockNode;
@@ -331,6 +362,11 @@ export function fetchChina10yYieldJsonp(): Promise<BondYieldPoint[]> {
   if (bondYieldPromise) return bondYieldPromise;
 
   bondYieldPromise = (async () => {
+    const cached = await loadCachedBondYields();
+    if (cached && cached.length > 0) {
+      return cached;
+    }
+
     const pages = await Promise.all(
       ['1', '2', '3'].map((pageNumber) =>
         requestEastmoneyJsonp<{
@@ -367,6 +403,8 @@ export function fetchChina10yYieldJsonp(): Promise<BondYieldPoint[]> {
 
     if (result.length === 0) {
       bondYieldPromise = null;
+    } else {
+      void saveCachedBondYields(result);
     }
     return result;
   })();
@@ -573,7 +611,7 @@ export async function fetchStockBundle(
   const weeklyBars = mergeWeeklyWithLiveQuote(qfqWeekly, quote);
   const monthlyBars = mergeMonthlyWithLiveQuote(qfqMonthly, quote);
 
-  return {
+  const bundle: StockMarketBundle = {
     code,
     market: mkt,
     symbol,
@@ -587,9 +625,28 @@ export async function fetchStockBundle(
     bondYields,
     fetchedAt: Date.now(),
   };
+
+  await saveCachedStockBundle(bundle);
+  return bundle;
 }
 
 const extendedDailyCache = new Map<string, DailyBar[]>();
+
+export async function clearAllMarketCaches(): Promise<void> {
+  dividendCache.clear();
+  valuationCache.clear();
+  bondYieldPromise = null;
+  extendedDailyCache.clear();
+  await clearPersistentMarketCache();
+}
+
+function isQfqAlignedWithCurrent(persisted: DailyBar[], currentBars: DailyBar[]): boolean {
+  if (persisted.length === 0 || currentBars.length === 0) return false;
+  const anchor = currentBars[0];
+  const match = persisted.find((b) => b.time === anchor.time);
+  if (!match) return false;
+  return Math.abs(match.close - anchor.close) < 0.02 && Math.abs(match.rawClose - anchor.rawClose) < 0.02;
+}
 
 function shiftDateDays(ymd: string, deltaDays: number): string {
   const [y, m, d] = ymd.split('-').map(Number);
@@ -599,7 +656,7 @@ function shiftDateDays(ymd: string, deltaDays: number): string {
 
 /**
  * Backfills earlier daily raw + qfq bars on demand (up to ~5+ years, ~2021 onward)
- * whenever the user triggers a point-in-time backtest on an older weekly candle.
+ * whenever the user triggers a point-in-time backtest on an older weekly/monthly candle.
  */
 export async function fetchExtendedDailyBars(
   symbol: string,
@@ -615,13 +672,32 @@ export async function fetchExtendedDailyBars(
   }
 
   const cached = extendedDailyCache.get(symbol);
-  if (cached && cached.length > currentBars.length && cached[0].time <= neededEarliest) {
+  if (
+    cached &&
+    cached.length > currentBars.length &&
+    cached[0].time <= neededEarliest &&
+    isQfqAlignedWithCurrent(cached, currentBars)
+  ) {
     // Re-sync tail with latest live currentBars
     const olderOnly = cached.filter((b) => b.time < currentBars[0].time);
     return [...olderOnly, ...currentBars];
   }
 
+  const persisted = await loadCachedExtendedDaily(symbol);
   let merged = [...currentBars];
+  if (persisted && isQfqAlignedWithCurrent(persisted, currentBars)) {
+    if (persisted[0].time <= neededEarliest) {
+      const olderOnly = persisted.filter((b) => b.time < currentBars[0].time);
+      const synced = [...olderOnly, ...currentBars];
+      extendedDailyCache.set(symbol, synced);
+      return synced;
+    }
+    if (persisted[0].time < merged[0].time) {
+      const olderOnly = persisted.filter((b) => b.time < merged[0].time);
+      merged = [...olderOnly, ...merged];
+    }
+  }
+
   const divByDate = new Map<string, number>();
   for (const d of dividends) {
     divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
@@ -677,6 +753,9 @@ export async function fetchExtendedDailyBars(
   }
 
   extendedDailyCache.set(symbol, merged);
+  if (merged.length > currentBars.length) {
+    void saveCachedExtendedDaily(symbol, merged);
+  }
   return merged;
 }
 
@@ -920,16 +999,11 @@ export async function fetchIntradayBundle(
   const symbol = formatSymbol(code, mkt);
   const ts = Date.now();
 
-  const [res1d, res5d] = await Promise.all([
-    fetch(`https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${symbol}&_=${ts}`),
-    fetch(`https://web.ifzq.gtimg.cn/appstock/app/day/query?code=${symbol}&_=${ts}`).catch(() => null),
+  const [json1d, json5d] = await Promise.all([
+    fetchIfzqJson<TencentMinute1dResponse>([`/appstock/app/minute/query?code=${symbol}&_=${ts}`]),
+    fetchIfzqJson<TencentMinute5dResponse>([`/appstock/app/day/query?code=${symbol}&_=${ts}`]).catch(() => null),
   ]);
 
-  if (!res1d.ok) {
-    throw new Error(`分时接口返回异常 (${res1d.status})`);
-  }
-
-  const json1d = (await res1d.json()) as TencentMinute1dResponse;
   const node1d = json1d.data?.[symbol];
   const qtArr = node1d?.qt?.[symbol];
   const prevClose1d = (qtArr && toNum(qtArr[4])) || fallbackPrevClose;
@@ -938,9 +1012,8 @@ export async function fetchIntradayBundle(
   const points1d = parseTencentMinuteDay(rawDate1d, rows1d, prevClose1d);
 
   let points5d: IntradayPoint[] = [];
-  if (res5d && res5d.ok) {
+  if (json5d) {
     try {
-      const json5d = (await res5d.json()) as TencentMinute5dResponse;
       const days = json5d.data?.[symbol]?.data ?? [];
       // Tencent returns 5D days newest-first; sort ascending chronologically
       const sortedDays = [...days].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')));

@@ -8,7 +8,7 @@ import type {
   SectorSortKey,
 } from '../types/sector';
 import type { StockPosition } from '../types/stock';
-import { parseTencentMinuteDay } from './marketData';
+import { fetchIfzqJson, parseTencentMinuteDay } from './marketData';
 
 function toNum(v: string | number | undefined, fallback = 0): number {
   if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
@@ -211,16 +211,11 @@ export async function fetchSectorIntraday(
   }
 
   const ts = Date.now();
-  const [res1d, res5d] = await Promise.all([
-    fetch(`https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${symbol}&_=${ts}`),
-    fetch(`https://web.ifzq.gtimg.cn/appstock/app/day/query?code=${symbol}&_=${ts}`).catch(() => null),
+  const [json1d, json5d] = await Promise.all([
+    fetchIfzqJson<TencentMinute1dRes>([`/appstock/app/minute/query?code=${symbol}&_=${ts}`]),
+    fetchIfzqJson<TencentMinute5dRes>([`/appstock/app/day/query?code=${symbol}&_=${ts}`]).catch(() => null),
   ]);
 
-  if (!res1d.ok) {
-    throw new Error(`板块分时接口异常 (${res1d.status})`);
-  }
-
-  const json1d = (await res1d.json()) as TencentMinute1dRes;
   const node1d = json1d.data?.[symbol];
   const qtArr = node1d?.qt?.[symbol];
   const prevClose1d = (qtArr && toNum(qtArr[4])) || fallbackPrevClose;
@@ -232,9 +227,8 @@ export async function fetchSectorIntraday(
   let points5d: SectorIntradayPoint[] = [];
   let prevClose5d = prevClose1d;
 
-  if (res5d && res5d.ok) {
+  if (json5d) {
     try {
-      const json5d = (await res5d.json()) as TencentMinute5dRes;
       const days = json5d.data?.[symbol]?.data ?? [];
       const sortedDays = [...days].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
       const raw5d: ReturnType<typeof parseTencentMinuteDay> = [];
