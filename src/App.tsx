@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Smartphone,
   Sun,
 } from 'lucide-react';
 import { MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
@@ -30,6 +31,7 @@ import { HoldingsRail } from './components/HoldingsRail';
 import { MiniStockChart } from './components/MiniStockChart';
 import {
   AddStockModal,
+  InstallPwaModal,
   MorningReportModal,
   PortfolioSettingsModal,
   StrategySpecModal,
@@ -44,6 +46,19 @@ import type {
   StockPosition,
   Timeframe,
 } from './types/stock';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+function detectStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches === true || nav.standalone === true
+  );
+}
 
 export function App() {
   const [config, setConfig] = useState<PortfolioConfig>(() => loadPortfolioConfig());
@@ -65,6 +80,9 @@ export function App() {
   const [showReportModal, setShowReportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showSpecModal, setShowSpecModal] = useState(false);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -76,11 +94,35 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  // Apply theme attribute & persist
+  // Apply theme attribute, sync mobile PWA status bar theme-color & persist
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#161b22' : '#ffffff');
+    }
     saveThemePreference(theme);
   }, [theme]);
+
+  // Listen for browser PWA install prompt & installed event
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+      setShowInstallModal(false);
+      notify('已安装为桌面 App');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [notify]);
 
   // Persist portfolio changes
   useEffect(() => {
@@ -344,9 +386,7 @@ export function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-group">
-            <div className="brand-mark" aria-hidden="true">
-              S5
-            </div>
+            <img src="./icon.svg" alt="S5-Pro × R4 策略看盘图标" className="brand-mark-img" />
             <div>
               <h1 className="brand-title">S5-Pro × R4 策略看盘</h1>
               <div className="brand-sub">
@@ -423,6 +463,19 @@ export function App() {
               <BookOpen size={14} />
               说明书
             </button>
+
+            {!isStandalone && (
+              <button
+                id="btn-install-pwa"
+                type="button"
+                className="btn"
+                onClick={() => setShowInstallModal(true)}
+                title="安装到手机或电脑桌面（PWA）"
+              >
+                <Smartphone size={14} />
+                安装 App
+              </button>
+            )}
 
             <button
               id="btn-add-stock"
@@ -734,6 +787,22 @@ export function App() {
       )}
 
       {showSpecModal && <StrategySpecModal onClose={() => setShowSpecModal(false)} />}
+
+      {showInstallModal && (
+        <InstallPwaModal
+          canNativeInstall={deferredPrompt !== null}
+          onTriggerNativeInstall={async () => {
+            if (!deferredPrompt) return;
+            await deferredPrompt.prompt();
+            const choice = await deferredPrompt.userChoice;
+            if (choice.outcome === 'accepted') {
+              setDeferredPrompt(null);
+              setShowInstallModal(false);
+            }
+          }}
+          onClose={() => setShowInstallModal(false)}
+        />
+      )}
 
       {toast && (
         <div className="toast" role="status">

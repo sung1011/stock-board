@@ -136,6 +136,7 @@ body {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* Top Navigation Bar */
@@ -146,6 +147,7 @@ body {
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-sm);
+  padding-top: env(safe-area-inset-top);
 }
 
 .topbar-inner {
@@ -166,19 +168,13 @@ body {
   min-width: 0;
 }
 
-.brand-mark {
-  width: 32px;
-  height: 32px;
+.brand-mark-img {
+  width: 34px;
+  height: 34px;
   border-radius: 8px;
-  background: var(--accent-ink);
-  color: var(--accent-ink-fg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 13px;
-  font-family: var(--font-mono);
+  display: block;
   flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
 }
 
 .brand-title {

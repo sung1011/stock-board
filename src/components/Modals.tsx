@@ -513,3 +513,83 @@ export function StrategySpecModal({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
+
+interface InstallPwaModalProps {
+  canNativeInstall: boolean;
+  onTriggerNativeInstall: () => void;
+  onClose: () => void;
+}
+
+export function InstallPwaModal({
+  canNativeInstall,
+  onTriggerNativeInstall,
+  onClose,
+}: InstallPwaModalProps) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ maxWidth: 460 }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="安装到手机桌面（PWA）"
+      >
+        <div className="panel-header">
+          <h2 className="panel-title">安装到手机桌面（PWA 应用）</h2>
+          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+            <X size={15} />
+          </button>
+        </div>
+        <div className="modal-body" style={{ fontSize: 13, lineHeight: 1.65 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <img
+              src="./apple-touch-icon.png"
+              alt="S5-Pro 看盘应用图标"
+              style={{ width: 56, height: 56, borderRadius: 13, flexShrink: 0, boxShadow: 'var(--shadow-md)' }}
+            />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>S5-Pro × R4 策略看盘</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                添加到桌面后将以独立全屏 App 运行，支持离线快速打开与本地保存持仓。
+              </div>
+            </div>
+          </div>
+
+          {canNativeInstall && (
+            <button
+              id="btn-native-pwa-install"
+              type="button"
+              className="btn btn-primary"
+              style={{ height: 40, fontSize: 13.5 }}
+              onClick={onTriggerNativeInstall}
+            >
+              一键安装到桌面
+            </button>
+          )}
+
+          <div className="diag-box">
+            <strong>iPhone / iPad（Safari 浏览器）：</strong>
+            <ol style={{ margin: '5px 0 0 18px', padding: 0 }}>
+              <li>点击底部工具栏的 <strong>「分享」</strong> 图标（方框向上箭头）。</li>
+              <li>向下滑动并点击 <strong>「添加到主屏幕」</strong> → 右上角点击 <strong>「添加」</strong>。</li>
+            </ol>
+          </div>
+
+          <div className="diag-box">
+            <strong>Android（Chrome / Edge 浏览器）：</strong>
+            <ol style={{ margin: '5px 0 0 18px', padding: 0 }}>
+              <li>点击右上角菜单 <strong>「⋮」</strong>。</li>
+              <li>选择 <strong>「安装应用」</strong> 或 <strong>「添加到主屏幕」</strong> 即可。</li>
+            </ol>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
