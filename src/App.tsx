@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutGrid,
   LineChart,
+  Minus,
   Moon,
   Plus,
   RefreshCw,
@@ -47,6 +48,7 @@ import {
   InstallPwaModal,
   MorningReportModal,
   PortfolioSettingsModal,
+  RemoveStockModal,
   StrategySpecModal,
 } from './components/Modals';
 import { SectorBoard } from './components/SectorBoard';
@@ -100,6 +102,7 @@ export function App() {
   const [bannerAlert, setBannerAlert] = useState<AlertRecord | null>(null);
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showRemoveModal, setShowRemoveModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showSpecModal, setShowSpecModal] = useState(false);
@@ -474,10 +477,13 @@ export function App() {
     (code: string) => {
       if (config.stocks.length <= MIN_HOLDINGS) return;
       const target = config.stocks.find((s) => s.code === code);
-      setConfig((prev) => ({
-        ...prev,
-        stocks: prev.stocks.filter((s) => s.code !== code),
-      }));
+      setConfig((prev) => {
+        if (prev.stocks.length <= MIN_HOLDINGS) return prev;
+        return {
+          ...prev,
+          stocks: prev.stocks.filter((s) => s.code !== code),
+        };
+      });
       notify(`已移出 ${target?.name ?? code}`);
     },
     [config.stocks, notify],
@@ -667,6 +673,18 @@ export function App() {
             </button>
 
             <button
+              id="btn-remove-stock-top"
+              type="button"
+              className="btn"
+              disabled={config.stocks.length <= MIN_HOLDINGS}
+              onClick={() => setShowRemoveModal(true)}
+              title={config.stocks.length <= MIN_HOLDINGS ? '至少保留 1 只持仓股' : '移出持仓股票'}
+            >
+              <Minus size={14} />
+              减股
+            </button>
+
+            <button
               id="btn-alert-center"
               type="button"
               className="btn btn-icon alert-bell-btn"
@@ -852,6 +870,8 @@ export function App() {
             selectedCode={activeSelectedCode}
             onSelect={(code) => setSelectedCode(code)}
             onOpenAdd={() => setShowAddModal(true)}
+            onOpenRemove={() => setShowRemoveModal(true)}
+            onRemoveStock={handleRemoveStock}
           />
 
           {/* Center Stage: Selected Stock Hero + Intraday/K-Line Chart + Historical B/S Signal Log */}
@@ -1051,6 +1071,15 @@ export function App() {
           existingCodes={config.stocks.map((s) => s.code)}
           onAdd={handleAddStock}
           onClose={() => setShowAddModal(false)}
+        />
+      )}
+
+      {showRemoveModal && (
+        <RemoveStockModal
+          positions={config.stocks}
+          analyses={analyses}
+          onRemove={handleRemoveStock}
+          onClose={() => setShowRemoveModal(false)}
         />
       )}
 

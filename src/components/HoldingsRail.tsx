@@ -1,5 +1,6 @@
-import { Plus, Radio } from 'lucide-react';
-import { MAX_HOLDINGS } from '../config/defaults';
+import { useEffect, useState } from 'react';
+import { Minus, Plus, Radio, X } from 'lucide-react';
+import { MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
 import type { AlertSeverity, StockAnalysis, StockPosition } from '../types/stock';
 
 interface HoldingsRailProps {
@@ -8,6 +9,8 @@ interface HoldingsRailProps {
   selectedCode: string;
   onSelect: (code: string) => void;
   onOpenAdd: () => void;
+  onOpenRemove: () => void;
+  onRemoveStock: (code: string) => void;
 }
 
 function getAlertBadgeClass(sev: AlertSeverity): string {
@@ -37,7 +40,18 @@ export function HoldingsRail({
   selectedCode,
   onSelect,
   onOpenAdd,
+  onOpenRemove,
+  onRemoveStock,
 }: HoldingsRailProps) {
+  const [confirmCode, setConfirmCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmCode) return;
+    const timer = window.setTimeout(() => setConfirmCode(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [confirmCode]);
+
+  const canRemove = positions.length > MIN_HOLDINGS;
   const triggeredCount = positions.filter((p) => {
     const sev = analyses[p.code]?.orderPlan.alertSeverity;
     return sev === 'trigger_buy' || sev === 'trigger_sell' || sev === 'near_buy' || sev === 'near_sell';
@@ -54,21 +68,31 @@ export function HoldingsRail({
               {positions.length}/{MAX_HOLDINGS}
             </span>
           </h2>
-          {triggeredCount > 0 ? (
-            <span className="badge badge-buy-solid">{triggeredCount} 信号</span>
-          ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {triggeredCount > 0 && <span className="badge badge-buy-solid">{triggeredCount}</span>}
+            <button
+              id="btn-rail-remove"
+              type="button"
+              className="btn btn-icon btn-sm"
+              disabled={!canRemove}
+              onClick={onOpenRemove}
+              title={canRemove ? '减股 / 移出持仓' : '至少保留 1 只持仓股'}
+              aria-label="减股"
+            >
+              <Minus size={13} />
+            </button>
             <button
               id="btn-rail-add"
               type="button"
-              className="btn btn-sm"
+              className="btn btn-icon btn-sm"
               disabled={positions.length >= MAX_HOLDINGS}
               onClick={onOpenAdd}
-              title="添加持仓股票"
+              title={positions.length >= MAX_HOLDINGS ? '已达最大持仓数' : '添加持仓股票'}
+              aria-label="加股"
             >
               <Plus size={13} />
-              加股
             </button>
-          )}
+          </div>
         </div>
 
         <div className="holdings-list">
@@ -77,6 +101,7 @@ export function HoldingsRail({
             const isSelected = pos.code === selectedCode;
             const q = analysis?.quote;
             const plan = analysis?.orderPlan;
+            const isConfirming = confirmCode === pos.code;
 
             const chgClass = !q ? 'flat' : q.changePct > 0 ? 'up' : q.changePct < 0 ? 'down' : 'flat';
 
@@ -92,20 +117,49 @@ export function HoldingsRail({
             }
 
             return (
-              <button
+              <div
                 key={pos.code}
                 id={`holding-card-${pos.code}`}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`holding-row ${isSelected ? 'active' : ''}`}
                 onClick={() => onSelect(pos.code)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect(pos.code);
+                  }
+                }}
               >
                 <div className="holding-top">
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <span className="holding-name">{analysis?.position.name ?? pos.name}</span>
                     <span className="holding-code mono">{pos.code}</span>
                   </div>
-                  <div className={`holding-price mono ${chgClass}`}>
-                    {q ? q.price.toFixed(2) : '--'}
+                  <div className="holding-top-right">
+                    <div className={`holding-price mono ${chgClass}`}>
+                      {q ? q.price.toFixed(2) : '--'}
+                    </div>
+                    {canRemove && (
+                      <button
+                        id={`btn-card-remove-${pos.code}`}
+                        type="button"
+                        className={`holding-remove-btn ${isConfirming ? 'confirming' : ''}`}
+                        aria-label={isConfirming ? `确认移出 ${pos.name}` : `移出 ${pos.name}`}
+                        title={isConfirming ? '再次点击确认移出' : `移出 ${pos.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isConfirming) {
+                            setConfirmCode(null);
+                            onRemoveStock(pos.code);
+                          } else {
+                            setConfirmCode(pos.code);
+                          }
+                        }}
+                      >
+                        {isConfirming ? '确认?' : <X size={12} />}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -142,7 +196,7 @@ export function HoldingsRail({
                     </div>
                   </>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>

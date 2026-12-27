@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellRing, Check, Copy, Download, RotateCcw, Search, Trash2, Upload, Volume2, X } from 'lucide-react';
-import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS } from '../config/defaults';
+import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
 import {
   getBrowserNotifyStatus,
   playAlertSound,
@@ -8,7 +8,14 @@ import {
   type BrowserNotifyStatus,
 } from '../services/alerts';
 import { POPULAR_DIVIDEND_STOCKS, inferMarket, searchAStocks } from '../services/marketData';
-import type { AlertRecord, AlertSettings, PortfolioConfig, SearchCandidate } from '../types/stock';
+import type {
+  AlertRecord,
+  AlertSettings,
+  PortfolioConfig,
+  SearchCandidate,
+  StockAnalysis,
+  StockPosition,
+} from '../types/stock';
 
 interface AddStockModalProps {
   existingCodes: string[];
@@ -142,6 +149,89 @@ export function AddStockModal({ existingCodes, onAdd, onClose }: AddStockModalPr
                     )}
                   </div>
                 </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface RemoveStockModalProps {
+  positions: StockPosition[];
+  analyses: Record<string, StockAnalysis>;
+  onRemove: (code: string) => void;
+  onClose: () => void;
+}
+
+export function RemoveStockModal({ positions, analyses, onRemove, onClose }: RemoveStockModalProps) {
+  const canRemove = positions.length > MIN_HOLDINGS;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="移出持仓股票"
+      >
+        <div className="panel-header">
+          <h2 className="panel-title">
+            减股 / 移出持仓（当前 {positions.length}/{MAX_HOLDINGS}）
+          </h2>
+          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            {canRemove
+              ? '点击下方「移除」可将该股从监控列表中移出（至少保留 1 只持仓股）。'
+              : '当前仅剩 1 只持仓股，无法继续移出；如需替换，请先通过「加股」添加新股票。'}
+          </div>
+
+          <div className="search-results">
+            {positions.map((pos) => {
+              const analysis = analyses[pos.code];
+              const q = analysis?.quote;
+              const name = analysis?.position.name ?? pos.name;
+              const chgClass = !q ? 'flat' : q.changePct > 0 ? 'up' : q.changePct < 0 ? 'down' : 'flat';
+
+              return (
+                <div key={pos.code} className="remove-stock-item">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 600, fontSize: 13.5 }}>{name}</span>
+                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
+                        {pos.market.toUpperCase()} {pos.code}
+                      </span>
+                      {q && (
+                        <span className={`mono ${chgClass}`} style={{ fontSize: 12, fontWeight: 600 }}>
+                          {q.price.toFixed(2)} ({q.changePct >= 0 ? '+' : ''}
+                          {q.changePct.toFixed(2)}%)
+                        </span>
+                      )}
+                    </div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                      底仓 {pos.baseShares} 股 · 机动 T 仓 {pos.tShares} 股 · 单格 {pos.unitShares} 股
+                    </div>
+                  </div>
+
+                  <button
+                    id={`btn-modal-remove-${pos.code}`}
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={!canRemove}
+                    onClick={() => onRemove(pos.code)}
+                    title={canRemove ? `移出 ${name}` : '至少保留 1 只持仓股'}
+                  >
+                    <Trash2 size={12} />
+                    移除
+                  </button>
+                </div>
               );
             })}
           </div>
