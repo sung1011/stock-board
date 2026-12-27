@@ -1025,7 +1025,7 @@ export function StockChart({
         </div>
       </div>
 
-      {/* Fixed-height 2-row Legend: Row 1 OHLCV; Row 2 swaps MA+Sub-indicator <-> B/S Signal in-place (zero layout shift) */}
+      {/* Fixed-height 2-row Legend: Row 1 OHLCV; Row 2 MA + Sub-indicator (always visible, zero shift) */}
       <div className="legend-stack">
         <div className="legend-bar mono">
           {info ? (
@@ -1045,10 +1045,75 @@ export function StockChart({
           )}
         </div>
 
-        {activeCallout ? (
+        <div id="legend-indicator-row" className="legend-sub-row indicator-row mono">
+          {info ? (
+            <>
+              {showMA && (
+                <>
+                  <span className="legend-item" style={{ color: '#d97706' }}>
+                    <span className="legend-dot" style={{ background: '#d97706' }} />
+                    {maLabels[0]} {info.ma1 !== null ? info.ma1.toFixed(2) : '--'}
+                  </span>
+                  <span className="legend-item" style={{ color: '#2563eb' }}>
+                    <span className="legend-dot" style={{ background: '#2563eb' }} />
+                    {maLabels[1]} {info.ma2 !== null ? info.ma2.toFixed(2) : '--'}
+                  </span>
+                  <span className="legend-item" style={{ color: 'var(--text-muted)' }}>
+                    <span className="legend-dot" style={{ background: 'var(--text-muted)' }} />
+                    {maLabels[2]} {info.ma3 !== null ? info.ma3.toFixed(2) : '--'}
+                  </span>
+                </>
+              )}
+              {subTab === 'dy' && info.dy !== null && (
+                <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
+                  TTM股息率 {info.dy.toFixed(2)}%
+                </span>
+              )}
+              {subTab === 'pb' && info.pb !== null && (
+                <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
+                  PB {info.pb.toFixed(2)}
+                  {info.pbPct !== null ? ` (分位 ${(info.pbPct * 100).toFixed(0)}%)` : ''}
+                </span>
+              )}
+              {subTab === 'spread' && info.dividendSpread !== null && (
+                <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
+                  股债利差 {info.dividendSpread >= 0 ? '+' : ''}
+                  {info.dividendSpread.toFixed(2)}% (10Y国债 {info.bondYield10y?.toFixed(2)}%)
+                </span>
+              )}
+              {subTab === 'val_temp' && info.valTemp !== null && (
+                <span style={{ color: '#d97706', fontWeight: 600 }}>
+                  估值温度 {info.valTemp.toFixed(1)}°
+                </span>
+              )}
+              {subTab === 'pe' && info.peTtm !== null && (
+                <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
+                  PE-TTM {info.peTtm.toFixed(1)}
+                </span>
+              )}
+              {subTab === 'macd' &&
+                info.macdDif !== null &&
+                info.macdDea !== null &&
+                info.macdHist !== null && (
+                  <span style={{ color: '#d97706', fontWeight: 600 }}>
+                    DIF {info.macdDif.toFixed(2)} · DEA {info.macdDea.toFixed(2)} · MACD{' '}
+                    {info.macdHist >= 0 ? '+' : ''}
+                    {info.macdHist.toFixed(2)}
+                  </span>
+                )}
+            </>
+          ) : (
+            <span>—</span>
+          )}
+        </div>
+      </div>
+
+      {/* Multi-pane Lightweight Chart Canvas with floating B/S signal overlay (zero layout shift) */}
+      <div className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}>
+        {activeCallout && (
           <div
-            id="legend-signal-row"
-            className={`legend-sub-row ${
+            id="legend-signal-overlay"
+            className={`signal-floating-overlay ${
               activeCallout.kind === 'B_S5'
                 ? 'buy'
                 : activeCallout.kind === 'S_S5'
@@ -1066,73 +1131,7 @@ export function StockChart({
             <span style={{ flexShrink: 0 }}>·</span>
             <span className="signal-detail-text">{activeCallout.detail}</span>
           </div>
-        ) : (
-          <div id="legend-indicator-row" className="legend-sub-row indicator-row mono">
-            {info ? (
-              <>
-                {showMA && (
-                  <>
-                    <span className="legend-item" style={{ color: '#d97706' }}>
-                      <span className="legend-dot" style={{ background: '#d97706' }} />
-                      {maLabels[0]} {info.ma1 !== null ? info.ma1.toFixed(2) : '--'}
-                    </span>
-                    <span className="legend-item" style={{ color: '#2563eb' }}>
-                      <span className="legend-dot" style={{ background: '#2563eb' }} />
-                      {maLabels[1]} {info.ma2 !== null ? info.ma2.toFixed(2) : '--'}
-                    </span>
-                    <span className="legend-item" style={{ color: 'var(--text-muted)' }}>
-                      <span className="legend-dot" style={{ background: 'var(--text-muted)' }} />
-                      {maLabels[2]} {info.ma3 !== null ? info.ma3.toFixed(2) : '--'}
-                    </span>
-                  </>
-                )}
-                {subTab === 'dy' && info.dy !== null && (
-                  <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
-                    TTM股息率 {info.dy.toFixed(2)}%
-                  </span>
-                )}
-                {subTab === 'pb' && info.pb !== null && (
-                  <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
-                    PB {info.pb.toFixed(2)}
-                    {info.pbPct !== null ? ` (分位 ${(info.pbPct * 100).toFixed(0)}%)` : ''}
-                  </span>
-                )}
-                {subTab === 'spread' && info.dividendSpread !== null && (
-                  <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
-                    股债利差 {info.dividendSpread >= 0 ? '+' : ''}
-                    {info.dividendSpread.toFixed(2)}% (10Y国债 {info.bondYield10y?.toFixed(2)}%)
-                  </span>
-                )}
-                {subTab === 'val_temp' && info.valTemp !== null && (
-                  <span style={{ color: '#d97706', fontWeight: 600 }}>
-                    估值温度 {info.valTemp.toFixed(1)}°
-                  </span>
-                )}
-                {subTab === 'pe' && info.peTtm !== null && (
-                  <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
-                    PE-TTM {info.peTtm.toFixed(1)}
-                  </span>
-                )}
-                {subTab === 'macd' &&
-                  info.macdDif !== null &&
-                  info.macdDea !== null &&
-                  info.macdHist !== null && (
-                    <span style={{ color: '#d97706', fontWeight: 600 }}>
-                      DIF {info.macdDif.toFixed(2)} · DEA {info.macdDea.toFixed(2)} · MACD{' '}
-                      {info.macdHist >= 0 ? '+' : ''}
-                      {info.macdHist.toFixed(2)}
-                    </span>
-                  )}
-              </>
-            ) : (
-              <span>—</span>
-            )}
-          </div>
         )}
-      </div>
-
-      {/* Multi-pane Lightweight Chart Canvas */}
-      <div className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}>
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       </div>
 

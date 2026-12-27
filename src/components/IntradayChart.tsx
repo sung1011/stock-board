@@ -411,7 +411,7 @@ export function IntradayChart({
         </div>
       </div>
 
-      {/* Fixed-height 2-row Intraday Legend: Row 2 swaps secondary stats <-> B/S crossing in-place (zero shift) */}
+      {/* Fixed-height 2-row Intraday Legend: Row 2 stats always visible; crossing floats below over canvas */}
       <div className="legend-stack">
         <div className="legend-bar mono">
           {activePoint ? (
@@ -435,10 +435,25 @@ export function IntradayChart({
           )}
         </div>
 
-        {activeCrossing ? (
+        <div id="intraday-legend-indicator-row" className="legend-sub-row indicator-row mono">
+          {activePoint ? (
+            <>
+              <span>昨收 {basePrevClose.toFixed(2)}</span>
+              <span>分时量 {fmtMinuteVol(activePoint.volume)}</span>
+              <span>累计 {fmtMinuteVol(activePoint.cumVolume)}</span>
+            </>
+          ) : (
+            <span>—</span>
+          )}
+        </div>
+      </div>
+
+      {/* Intraday Canvas with floating B/S crossing overlay (zero layout shift) */}
+      <div className="chart-canvas-wrap compact">
+        {activeCrossing && points.length > 0 && (
           <div
-            id="intraday-legend-signal-row"
-            className={`legend-sub-row ${activeCrossing.kind === 'BUY_CROSS' ? 'buy' : 'sell'}`}
+            id="intraday-signal-overlay"
+            className={`signal-floating-overlay ${activeCrossing.kind === 'BUY_CROSS' ? 'buy' : 'sell'}`}
             title={`${activeCrossing.label} · ${activeCrossing.detail}`}
           >
             <strong className="mono" style={{ flexShrink: 0 }}>
@@ -450,23 +465,7 @@ export function IntradayChart({
             <span style={{ flexShrink: 0 }}>·</span>
             <span className="signal-detail-text">{activeCrossing.detail}</span>
           </div>
-        ) : (
-          <div id="intraday-legend-indicator-row" className="legend-sub-row indicator-row mono">
-            {activePoint ? (
-              <>
-                <span>昨收 {basePrevClose.toFixed(2)}</span>
-                <span>分时量 {fmtMinuteVol(activePoint.volume)}</span>
-                <span>累计 {fmtMinuteVol(activePoint.cumVolume)}</span>
-              </>
-            ) : (
-              <span>—</span>
-            )}
-          </div>
         )}
-      </div>
-
-      {/* Intraday Canvas */}
-      <div className="chart-canvas-wrap compact">
         {loading && points.length === 0 ? (
           <div className="empty-state" style={{ height: '100%', justifyContent: 'center' }}>
             <RefreshCw size={20} className="spin" />

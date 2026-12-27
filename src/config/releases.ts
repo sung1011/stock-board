@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.9',
+    date: '2026-12-27',
+    summary: '买卖点悬停提示改为在指标行下方悬浮展示，同时保留均线/PB 数值且图表零跳动。',
+  },
+  {
     version: 'v1.8',
     date: '2026-12-27',
     summary: '分时与 5 日图底栏新增买卖线状态说明，T 仓空仓时明确提示无卖出线原因及生成条件。',
