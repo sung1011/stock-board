@@ -671,22 +671,85 @@ body {
   font-weight: 600;
 }
 
-.legend-bar {
-  padding: 8px 14px;
+.legend-stack {
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+}
+
+.legend-bar {
+  padding: 6px 14px 4px;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   font-size: 11.5px;
   color: var(--text-secondary);
-  min-height: 36px;
+  height: 28px;
+  white-space: nowrap;
+}
+
+.legend-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.legend-sub-row {
+  padding: 0 14px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.legend-sub-row.indicator-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.legend-sub-row.indicator-row::-webkit-scrollbar {
+  display: none;
+}
+
+.legend-sub-row .signal-detail-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.legend-sub-row.buy {
+  background: var(--buy-bg);
+  color: var(--buy-color);
+}
+
+.legend-sub-row.sell {
+  background: var(--sell-bg);
+  color: var(--sell-color);
+}
+
+.legend-sub-row.r4-buy {
+  background: var(--r4-buy-bg);
+  color: var(--r4-buy-color);
+}
+
+.legend-sub-row.r4-sell {
+  background: var(--r4-sell-bg);
+  color: var(--r4-sell-color);
 }
 
 .legend-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .legend-dot {
@@ -694,35 +757,6 @@ body {
   height: 2.5px;
   border-radius: 2px;
   display: inline-block;
-}
-
-.signal-callout {
-  padding: 7px 14px;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.signal-callout.buy {
-  background: var(--buy-bg);
-  color: var(--buy-color);
-}
-
-.signal-callout.sell {
-  background: var(--sell-bg);
-  color: var(--sell-color);
-}
-
-.signal-callout.r4-buy {
-  background: var(--r4-buy-bg);
-  color: var(--r4-buy-color);
-}
-
-.signal-callout.r4-sell {
-  background: var(--r4-sell-bg);
-  color: var(--r4-sell-color);
 }
 
 .chart-canvas-wrap {

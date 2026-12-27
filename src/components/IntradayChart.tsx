@@ -322,7 +322,11 @@ export function IntradayChart({
   }, [points, basePrevClose, showVwap, showOrderLines, levelVis.visibleLines, crossings, crossingByTime, mode, theme]);
 
   const activePoint = hovered?.point ?? latestPoint;
-  const activeCrossing = hovered?.crossing ?? (crossings.length > 0 ? crossings[crossings.length - 1] : null);
+  const activeCrossing = hovered
+    ? hovered.crossing
+    : crossings.length > 0
+      ? crossings[crossings.length - 1]
+      : null;
   const pctFromPrev =
     activePoint && basePrevClose > 0
       ? ((activePoint.price - basePrevClose) / basePrevClose) * 100
@@ -398,41 +402,59 @@ export function IntradayChart({
         </div>
       </div>
 
-      {/* Live Intraday Crosshair Legend */}
-      <div className="legend-bar mono">
-        {activePoint ? (
-          <>
-            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-              {activePoint.date} {activePoint.hhmm}
-            </span>
-            <span className={pctFromPrev !== null ? (pctFromPrev > 0 ? 'up' : pctFromPrev < 0 ? 'down' : 'flat') : ''}>
-              价 {activePoint.price.toFixed(2)}
-              {pctFromPrev !== null && ` (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toFixed(2)}%)`}
-            </span>
-            {showVwap && (
-              <span className="legend-item" style={{ color: '#d97706' }}>
-                <span className="legend-dot" style={{ background: '#d97706' }} />
-                均价 {activePoint.avgPrice.toFixed(2)}
+      {/* Fixed-height 2-row Intraday Legend: Row 2 swaps secondary stats <-> B/S crossing in-place (zero shift) */}
+      <div className="legend-stack">
+        <div className="legend-bar mono">
+          {activePoint ? (
+            <>
+              <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                {activePoint.date} {activePoint.hhmm}
               </span>
-            )}
-            <span>昨收 {basePrevClose.toFixed(2)}</span>
-            <span>分时量 {fmtMinuteVol(activePoint.volume)}</span>
-            <span>累计 {fmtMinuteVol(activePoint.cumVolume)}</span>
-          </>
+              <span className={pctFromPrev !== null ? (pctFromPrev > 0 ? 'up' : pctFromPrev < 0 ? 'down' : 'flat') : ''}>
+                价 {activePoint.price.toFixed(2)}
+                {pctFromPrev !== null && ` (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toFixed(2)}%)`}
+              </span>
+              {showVwap && (
+                <span className="legend-item" style={{ color: '#d97706' }}>
+                  <span className="legend-dot" style={{ background: '#d97706' }} />
+                  均价 {activePoint.avgPrice.toFixed(2)}
+                </span>
+              )}
+            </>
+          ) : (
+            <span>正在加载分时走势数据...</span>
+          )}
+        </div>
+
+        {activeCrossing ? (
+          <div
+            id="intraday-legend-signal-row"
+            className={`legend-sub-row ${activeCrossing.kind === 'BUY_CROSS' ? 'buy' : 'sell'}`}
+            title={`${activeCrossing.label} · ${activeCrossing.detail}`}
+          >
+            <strong className="mono" style={{ flexShrink: 0 }}>
+              {activeCrossing.label}
+            </strong>
+            <span style={{ fontWeight: 600, flexShrink: 0 }}>
+              {mode === 'intraday' ? '今日分时穿越' : '5日分时穿越'}
+            </span>
+            <span style={{ flexShrink: 0 }}>·</span>
+            <span className="signal-detail-text">{activeCrossing.detail}</span>
+          </div>
         ) : (
-          <span>正在加载分时走势数据...</span>
+          <div id="intraday-legend-indicator-row" className="legend-sub-row indicator-row mono">
+            {activePoint ? (
+              <>
+                <span>昨收 {basePrevClose.toFixed(2)}</span>
+                <span>分时量 {fmtMinuteVol(activePoint.volume)}</span>
+                <span>累计 {fmtMinuteVol(activePoint.cumVolume)}</span>
+              </>
+            ) : (
+              <span>—</span>
+            )}
+          </div>
         )}
       </div>
-
-      {/* Intraday Crossing Banner */}
-      {activeCrossing && (
-        <div className={`signal-callout ${activeCrossing.kind === 'BUY_CROSS' ? 'buy' : 'sell'}`}>
-          <strong>{activeCrossing.label}</strong>
-          <span>{mode === 'intraday' ? '今日分时穿越' : '5日分时穿越'}</span>
-          <span>·</span>
-          <span>{activeCrossing.detail}</span>
-        </div>
-      )}
 
       {/* Intraday Canvas */}
       <div className="chart-canvas-wrap compact">
