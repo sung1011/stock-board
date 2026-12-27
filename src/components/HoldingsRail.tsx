@@ -101,14 +101,8 @@ export function HoldingsRail({
               className="btn btn-icon btn-sm"
               disabled={!LOCK_CORE_HOLDINGS && positions.length >= MAX_HOLDINGS}
               onClick={onOpenAdd}
-              title={
-                LOCK_CORE_HOLDINGS
-                  ? '新增持仓股票（付费内容）'
-                  : positions.length >= MAX_HOLDINGS
-                    ? '已达最大持仓数'
-                    : '添加持仓股票'
-              }
-              aria-label={LOCK_CORE_HOLDINGS ? '加股（付费内容）' : '加股'}
+              title={!LOCK_CORE_HOLDINGS && positions.length >= MAX_HOLDINGS ? '已达最大持仓数' : '添加持仓股票'}
+              aria-label="加股"
             >
               <Plus size={13} />
             </button>

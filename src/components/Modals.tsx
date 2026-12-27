@@ -14,7 +14,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
+import { LOCK_CORE_HOLDINGS, MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
 import { APP_RELEASES, LATEST_RELEASE, isReleaseNew } from '../config/releases';
 import {
   getBrowserNotifyStatus,
@@ -43,6 +43,11 @@ export function AddStockModal({ existingCodes, onAdd, onClose }: AddStockModalPr
   const [searching, setSearching] = useState(false);
   const [addingCode, setAddingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [paidTarget, setPaidTarget] = useState<{
+    code: string;
+    market: 'sh' | 'sz' | 'bj';
+    name: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -61,6 +66,10 @@ export function AddStockModal({ existingCodes, onAdd, onClose }: AddStockModalPr
   }, [query]);
 
   const handleSelect = async (c: { code: string; market: 'sh' | 'sz' | 'bj'; name: string }) => {
+    if (LOCK_CORE_HOLDINGS) {
+      setPaidTarget(c);
+      return;
+    }
     setError(null);
     setAddingCode(c.code);
     try {
@@ -77,116 +86,150 @@ export function AddStockModal({ existingCodes, onAdd, onClose }: AddStockModalPr
   const isFull = existingCodes.length >= MAX_HOLDINGS;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="添加持仓股票">
-        <div className="panel-header">
-          <h2 className="panel-title">
-            添加持仓股票（{existingCodes.length}/{MAX_HOLDINGS}）
-          </h2>
-          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
-            <X size={15} />
-          </button>
-        </div>
-
-        <div className="modal-body">
-          <div style={{ position: 'relative' }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: 10,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-muted)',
-              }}
-            />
-            <input
-              id="inp-stock-search"
-              type="text"
-              className="input input-sans"
-              style={{ paddingLeft: 32, height: 38 }}
-              placeholder="输入 6 位 A 股代码或简称（如 600900 / 长江电力 / 中国神华）"
-              value={query}
-              autoFocus
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-
-          {error && <div className="diag-box r4-sell">{error}</div>}
-
-          {directSixDigits && !results.some((r) => r.code === directSixDigits) && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={isFull || existingCodes.includes(directSixDigits) || addingCode !== null}
-              onClick={() =>
-                handleSelect({
-                  code: directSixDigits,
-                  market: inferMarket(directSixDigits),
-                  name: directSixDigits,
-                })
-              }
-            >
-              直接添加代码 {inferMarket(directSixDigits).toUpperCase()} {directSixDigits}
+    <>
+      <div className="modal-backdrop" onClick={onClose}>
+        <div
+          id="add-stock-modal"
+          className="modal-card"
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+          aria-label="添加持仓股票"
+        >
+          <div className="panel-header">
+            <h2 className="panel-title">
+              添加持仓股票（{existingCodes.length}/{MAX_HOLDINGS}）
+            </h2>
+            <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+              <X size={15} />
             </button>
-          )}
-
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            {query.trim() ? (searching ? '正在搜索 A 股...' : `搜索结果 (${results.length})`) : '常见高股息 / 蓝筹 A 股快选'}
           </div>
 
-          <div className="search-results">
-            {results.map((item) => {
-              const exists = existingCodes.includes(item.code);
-              return (
-                <button
-                  key={`${item.market}${item.code}`}
-                  type="button"
-                  className="search-item"
-                  disabled={exists || isFull || addingCode !== null}
-                  onClick={() => handleSelect(item)}
-                >
-                  <div>
-                    <span style={{ fontWeight: 600 }}>{item.name}</span>
-                    <span className="mono" style={{ marginLeft: 8, color: 'var(--text-muted)', fontSize: 12 }}>
-                      {item.market.toUpperCase()} {item.code}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{item.category}</span>
-                    {exists ? (
-                      <span className="badge badge-neutral">已持仓</span>
-                    ) : addingCode === item.code ? (
-                      <span className="badge badge-buy-soft">拉取中...</span>
-                    ) : (
-                      <span className="badge badge-buy-soft">+ 添加</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+          <div className="modal-body">
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={15}
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--text-muted)',
+                }}
+              />
+              <input
+                id="inp-stock-search"
+                type="text"
+                className="input input-sans"
+                style={{ paddingLeft: 32, height: 38 }}
+                placeholder="输入 6 位 A 股代码或简称（如 600900 / 长江电力 / 中国神华）"
+                value={query}
+                autoFocus
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+
+            {error && <div className="diag-box r4-sell">{error}</div>}
+
+            {directSixDigits && !results.some((r) => r.code === directSixDigits) && (
+              <button
+                id="btn-add-stock-direct"
+                type="button"
+                className="btn btn-primary"
+                disabled={isFull || existingCodes.includes(directSixDigits) || addingCode !== null}
+                onClick={() =>
+                  handleSelect({
+                    code: directSixDigits,
+                    market: inferMarket(directSixDigits),
+                    name: directSixDigits,
+                  })
+                }
+              >
+                直接添加代码 {inferMarket(directSixDigits).toUpperCase()} {directSixDigits}
+              </button>
+            )}
+
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              {query.trim() ? (searching ? '正在搜索 A 股...' : `搜索结果 (${results.length})`) : '常见高股息 / 蓝筹 A 股快选'}
+            </div>
+
+            <div className="search-results">
+              {results.map((item) => {
+                const exists = existingCodes.includes(item.code);
+                return (
+                  <button
+                    id={`btn-add-stock-${item.code}`}
+                    key={`${item.market}${item.code}`}
+                    type="button"
+                    className="search-item"
+                    disabled={exists || isFull || addingCode !== null}
+                    onClick={() => handleSelect(item)}
+                  >
+                    <div>
+                      <span style={{ fontWeight: 600 }}>{item.name}</span>
+                      <span className="mono" style={{ marginLeft: 8, color: 'var(--text-muted)', fontSize: 12 }}>
+                        {item.market.toUpperCase()} {item.code}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{item.category}</span>
+                      {exists ? (
+                        <span className="badge badge-neutral">已持仓</span>
+                      ) : addingCode === item.code ? (
+                        <span className="badge badge-buy-soft">拉取中...</span>
+                      ) : (
+                        <span className="badge badge-buy-soft">+ 添加</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+
+      {paidTarget && (
+        <PaidFeatureModal
+          target={paidTarget}
+          onBack={() => setPaidTarget(null)}
+          onClose={onClose}
+        />
+      )}
+    </>
   );
 }
 
 interface PaidFeatureModalProps {
+  target?: { code: string; market: 'sh' | 'sz' | 'bj'; name: string } | null;
+  onBack?: () => void;
   onClose: () => void;
 }
 
-export function PaidFeatureModal({ onClose }: PaidFeatureModalProps) {
+export function PaidFeatureModal({ target, onBack, onClose }: PaidFeatureModalProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (onBack) onBack();
+        else onClose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onBack, onClose]);
+
+  const targetLabel = target
+    ? target.name && target.name !== target.code
+      ? `${target.name}（${target.market.toUpperCase()} ${target.code}）`
+      : `${target.market.toUpperCase()} ${target.code}`
+    : null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 110 }}
+      onClick={() => (onBack ? onBack() : onClose())}
+    >
       <div
         id="paid-feature-modal"
         className="modal-card"
@@ -199,9 +242,14 @@ export function PaidFeatureModal({ onClose }: PaidFeatureModalProps) {
         <div className="panel-header">
           <h2 className="panel-title">
             <Crown size={15} style={{ color: 'var(--r4-sell-color)' }} />
-            新增与更换持仓 · 付费内容
+            新增持仓 · 付费内容
           </h2>
-          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="btn btn-icon btn-sm"
+            onClick={() => (onBack ? onBack() : onClose())}
+            aria-label="关闭"
+          >
             <X size={15} />
           </button>
         </div>
@@ -223,7 +271,16 @@ export function PaidFeatureModal({ onClose }: PaidFeatureModalProps) {
               这是付费内容
             </div>
             <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
-              当前版本已锁定 <strong>中国平安（601318）</strong> 与 <strong>招商银行（600036）</strong> 两只核心高股息标的，暂不开启持仓标的增删与更换。
+              {targetLabel ? (
+                <>
+                  添加 <strong>{targetLabel}</strong> 等自定义股票属于付费内容。当前版本已锁定{' '}
+                  <strong>中国平安（601318）</strong> 与 <strong>招商银行（600036）</strong> 两只核心高股息标的，暂不开启持仓增删与更换。
+                </>
+              ) : (
+                <>
+                  当前版本已锁定 <strong>中国平安（601318）</strong> 与 <strong>招商银行（600036）</strong> 两只核心高股息标的，暂不开启持仓标的增删与更换。
+                </>
+              )}
             </div>
           </div>
 
@@ -254,7 +311,17 @@ export function PaidFeatureModal({ onClose }: PaidFeatureModalProps) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 2 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 2 }}>
+            {onBack && (
+              <button
+                id="btn-paid-modal-back"
+                type="button"
+                className="btn"
+                onClick={onBack}
+              >
+                返回选股列表
+              </button>
+            )}
             <button
               id="btn-paid-modal-close"
               type="button"

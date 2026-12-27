@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.27',
+    date: '2026-12-27',
+    summary: '点击「+」可正常打开选股与搜索弹窗浏览标的，点击具体股票的「+ 添加」或直接添加代码时再弹出付费内容提示。',
+  },
+  {
     version: 'v1.26',
     date: '2026-12-27',
     summary: '初始主题色改为自动跟随系统深色/浅色模式，并在页面首屏渲染前生效，手动切换后仍会记住个人偏好。',

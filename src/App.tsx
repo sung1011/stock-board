@@ -141,9 +141,6 @@ const TradeJournalModal = lazy(() =>
 const AddStockModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.AddStockModal })),
 );
-const PaidFeatureModal = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.PaidFeatureModal })),
-);
 const RemoveStockModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.RemoveStockModal })),
 );
@@ -1626,16 +1623,13 @@ export function App() {
       {/* Lazy-Loaded Modals isolated by ErrorBoundary */}
       <ErrorBoundary title="弹框加载异常">
         <Suspense fallback={null}>
-          {showAddModal &&
-            (LOCK_CORE_HOLDINGS ? (
-              <PaidFeatureModal onClose={() => setShowAddModal(false)} />
-            ) : (
-              <AddStockModal
-                existingCodes={config.stocks.map((s) => s.code)}
-                onAdd={handleAddStock}
-                onClose={() => setShowAddModal(false)}
-              />
-            ))}
+          {showAddModal && (
+            <AddStockModal
+              existingCodes={config.stocks.map((s) => s.code)}
+              onAdd={handleAddStock}
+              onClose={() => setShowAddModal(false)}
+            />
+          )}
 
           {showRemoveModal && !LOCK_CORE_HOLDINGS && (
             <RemoveStockModal
