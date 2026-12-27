@@ -187,10 +187,10 @@ export function QuickHoldingsModal({
         <div className="panel-header">
           <h2 className="panel-title">
             <Wallet size={15} style={{ color: 'var(--cfg-personal-color)' }} />
-            快速录入 / 对账当前持仓
+            个人持仓与资金配置
             <span className="cfg-badge personal">
               <span className="cfg-dot personal" />
-              个人配置
+              仅个人
             </span>
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -225,18 +225,18 @@ export function QuickHoldingsModal({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span className="cfg-badge personal">
                   <User size={11} />
-                  个人配置
+                  仅个人数据
                 </span>
-                <span>填你的现金与券商总股数，自动拆分底仓/T 仓并反推已买档位</span>
+                <span>填你的共享现金与券商总股数，自动拆分底仓/T 仓并反推已买档位</span>
               </span>
             </div>
-            <span className="cfg-badge strategy" title="固定步长、止盈与股息率阈值在策略配置中单独管理">
+            <span className="cfg-badge strategy" title="固定步长、止盈、红线与股息率阈值在策略配置中单独管理">
               <span className="cfg-dot strategy" />
-              不改动策略规则
+              绝不改动策略规则
             </span>
           </div>
 
-          {/* 1. Personal Shared Cash Pool */}
+          {/* 1. Personal Shared Cash Pool (Unique Home) */}
           <div className="cfg-zone personal">
             <div className="cfg-zone-head">
               <span className="cfg-zone-title">
@@ -274,7 +274,7 @@ export function QuickHoldingsModal({
           {/* 2. Per-Stock Total Shares -> Auto Tier Inference */}
           <div className="qh-stock-grid">
             {stocks.map((pos) => {
-              const { analysis, price, high60d, inference, estCost } = getStockContext(pos);
+              const { analysis, price, inference, estCost } = getStockContext(pos);
               const totalShares = pos.baseShares + pos.tShares;
               const draftStr = totalDrafts[pos.code];
               const displayTotal = draftStr !== undefined ? draftStr : String(totalShares);
@@ -483,34 +483,6 @@ export function QuickHoldingsModal({
                             }
                           />
                         </div>
-                      </div>
-
-                      <div className="field">
-                        <label
-                          htmlFor={`qh-anchor-${pos.code}`}
-                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-                        >
-                          <span>锁定高点（空=自动60日高点 {high60d > 0 ? high60d.toFixed(2) : '--'}）</span>
-                          <span className="cfg-badge strategy" style={{ padding: '0 6px', fontSize: 10 }}>
-                            策略锚点
-                          </span>
-                        </label>
-                        <input
-                          id={`qh-anchor-${pos.code}`}
-                          type="number"
-                          step={0.01}
-                          min={0}
-                          className="input"
-                          value={pos.lockedHigh ?? ''}
-                          placeholder={`自动 ${high60d > 0 ? high60d.toFixed(2) : '--'}`}
-                          onChange={(e) => {
-                            const raw = e.target.value.trim();
-                            updateStock(pos.code, (prev) => ({
-                              ...prev,
-                              lockedHigh: raw === '' ? null : Math.max(0.01, Number(raw) || 0),
-                            }));
-                          }}
-                        />
                       </div>
                     </div>
                   )}

@@ -1141,8 +1141,8 @@ export function App() {
               type="button"
               className="btn btn-icon"
               onClick={() => setShowSettingsModal(true)}
-              title="现金池与策略参数"
-              aria-label="参数设置"
+              title="S5-Pro × R4 策略配置与数据同步"
+              aria-label="策略配置"
             >
               <Settings2 size={14} />
             </button>
@@ -1630,13 +1630,12 @@ export function App() {
                 if (hasUnloaded) {
                   void loadMissingBundles(normalizedNext.stocks, false);
                 }
-                notify('已更新个人资金与 S5-Pro × R4 策略规则');
+                notify('已更新 S5-Pro × R4 策略规则');
               }}
               onApplySyncedPayload={handleApplySyncedPayload}
               cacheBootSummary={cacheBootSummary}
               onClearMarketCache={handleClearMarketCache}
               onInitializeApp={handleInitializeApp}
-              onOpenQuickHoldings={() => setShowQuickHoldingsModal(true)}
               onClose={() => setShowSettingsModal(false)}
             />
           )}

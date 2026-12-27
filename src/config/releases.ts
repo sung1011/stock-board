@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.30',
+    date: '2026-12-27',
+    summary: '彻底拆分个人配置与策略配置：设置弹窗改为「策略规则 | 同步与数据」纯双页签，个人持仓弹窗移除策略锚点，右侧栏拆为两张独立色系卡片。',
+  },
+  {
     version: 'v1.29',
     date: '2026-12-27',
     summary: '新增「快速对账持仓」同屏录入，填券商总股数自动拆 T 仓反推 L0~L4 档位与估算均价，并用蓝/琥珀色清晰区分个人配置与策略配置。',
