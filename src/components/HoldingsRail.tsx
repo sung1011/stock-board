@@ -205,7 +205,7 @@ export function HoldingsRail({
       {/* Quick Signal Summary Card */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">S5-Pro × R4 纪律速查</h3>
+          <h3 className="panel-title">S5-Pro × R4-Reserve 纪律速查</h3>
         </div>
         <div className="card-body" style={{ fontSize: 12, color: 'var(--text-secondary)', gap: 7 }}>
           <div>
@@ -215,10 +215,10 @@ export function HoldingsRail({
             <strong>双档止盈：</strong>L1/L2 +4.0% 全卖；L3/L4 +5.0% 卖三留一（现金&lt;红线全卖）
           </div>
           <div>
-            <strong>估值门控：</strong>DY &lt; 4.0% 禁 L3/L4；破向下 MA60 步长 ×1.5
+            <strong>估值门控：</strong>干净股息率 &lt; 4.0% 禁 L3/L4；破向下 MA60 步长 ×1.5
           </div>
           <div>
-            <strong>R4 调底仓：</strong>DY ≥ 5.0% 推至 40%；DY &lt; 3.2% 减至 15%
+            <strong>R4-Reserve 调底仓：</strong>DY ≥ 5.0% 扣除在途马丁救命子弹后仅用富余现金推至 40%；DY &lt; 3.2% 减至 15%
           </div>
         </div>
       </div>

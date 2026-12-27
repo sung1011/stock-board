@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.14',
+    date: '2026-12-27',
+    summary: '同步 Colab 最新 S5-Pro × R4-Reserve 策略：升级「干净年度股息率」防 365D 重叠虚高，并新增在途马丁「预留救命子弹」安全审计。',
+  },
+  {
     version: 'v1.13',
     date: '2026-12-27',
     summary: '设置页新增「初始化」按钮（含二次确认），支持一键清除全部缓存并恢复初始默认持仓与策略参数。',

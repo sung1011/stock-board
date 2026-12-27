@@ -17,7 +17,7 @@ import {
 import { DEFAULT_PORTFOLIO, MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
-import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
+import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s5ProR4';
 import { playAlertSound, sendBrowserNotification } from './services/alerts';
 import {
   evaluateBundleCacheFreshness,
@@ -227,12 +227,23 @@ export function App() {
         0,
       );
       const totalEq = cfg.sharedCash + stockEq;
+      const reserve = computePortfolioReserve(cfg.stocks, nextBundles, cfg.params, cfg.sharedCash, sess);
       const computed: StockAnalysis[] = [];
       for (const pos of cfg.stocks) {
         const b = nextBundles[pos.code];
         if (!b) continue;
         computed.push(
-          analyzeStock(b, pos, cfg.params, cfg.sharedCash, cfg.cashFloor, totalEq, cfg.stocks.length, sess),
+          analyzeStock(
+            b,
+            pos,
+            cfg.params,
+            cfg.sharedCash,
+            cfg.cashFloor,
+            totalEq,
+            cfg.stocks.length,
+            sess,
+            reserve,
+          ),
         );
       }
 
@@ -567,7 +578,13 @@ export function App() {
     return config.sharedCash + stockSum;
   }, [config.sharedCash, config.stocks, bundles]);
 
-  // Run S5-Pro × R4 analysis for every holding
+  // Pass 1 (R4-Reserve): compute total in-flight martingale rescue bullets reserved across all holdings
+  const portfolioReserve = useMemo(
+    () => computePortfolioReserve(config.stocks, bundles, config.params, config.sharedCash, sessionInfo),
+    [config.stocks, bundles, config.params, config.sharedCash, sessionInfo],
+  );
+
+  // Run S5-Pro × R4-Reserve analysis for every holding
   const analyses = useMemo(() => {
     const map: Record<string, StockAnalysis> = {};
     for (const pos of config.stocks) {
@@ -582,10 +599,11 @@ export function App() {
         totalPortfolioEquity,
         config.stocks.length,
         sessionInfo,
+        portfolioReserve,
       );
     }
     return map;
-  }, [bundles, config, totalPortfolioEquity, sessionInfo]);
+  }, [bundles, config, totalPortfolioEquity, sessionInfo, portfolioReserve]);
 
   const orderedAnalyses = useMemo(
     () => config.stocks.map((s) => analyses[s.code]).filter((a): a is StockAnalysis => Boolean(a)),
@@ -595,8 +613,8 @@ export function App() {
   const selectedAnalysis = analyses[activeSelectedCode] ?? orderedAnalyses[0] ?? null;
 
   const morningReportText = useMemo(
-    () => buildMorningTextReport(orderedAnalyses, config.sharedCash, config.cashFloor),
-    [orderedAnalyses, config.sharedCash, config.cashFloor],
+    () => buildMorningTextReport(orderedAnalyses, config.sharedCash, config.cashFloor, portfolioReserve),
+    [orderedAnalyses, config.sharedCash, config.cashFloor, portfolioReserve],
   );
 
   const handleUpdatePosition = useCallback((code: string, patch: Partial<StockPosition>) => {
@@ -630,6 +648,7 @@ export function App() {
         tier: 0,
         lockedHigh: null,
         expectedAnnualDiv: null,
+        divsPerYear: bundle.code === '601318' || bundle.code === '600036' ? 2 : null,
       };
 
       const nextConfig: PortfolioConfig = { ...config, stocks: [...config.stocks, newPos] };
@@ -749,7 +768,11 @@ export function App() {
             type="button"
             className="account-strip"
             onClick={() => setShowSettingsModal(true)}
-            title="点击修改共享现金池、保护红线与 S5-Pro 参数"
+            title={
+              portfolioReserve.totalReservedCash > 0
+                ? `在途马丁救命子弹预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)} 万，R4 可动用富余现金 ${(portfolioReserve.availableR4Cash / 10000).toFixed(2)} 万 · 点击修改参数`
+                : '点击修改共享现金池、保护红线与 S5-Pro × R4-Reserve 参数'
+            }
           >
             <div className="account-metric">
               <span className="account-metric-label">账户总资产</span>
@@ -760,6 +783,17 @@ export function App() {
               <span className="account-metric-label">共享现金池</span>
               <span className="account-metric-val mono">{(config.sharedCash / 10000).toFixed(2)} 万</span>
             </div>
+            {portfolioReserve.totalReservedCash > 0 && (
+              <>
+                <div className="account-divider" />
+                <div className="account-metric">
+                  <span className="account-metric-label">预留/R4富余</span>
+                  <span className="account-metric-val mono">
+                    {(portfolioReserve.totalReservedCash / 10000).toFixed(1)}/{(portfolioReserve.availableR4Cash / 10000).toFixed(1)}万
+                  </span>
+                </div>
+              </>
+            )}
             <div className="account-divider" />
             <span className={`badge ${keepAllowed ? 'badge-r4-buy' : 'badge-r4-sell'}`}>
               {keepAllowed ? '允许卖三留一' : '低于红线·全卖回血'}
@@ -1088,14 +1122,27 @@ export function App() {
                   </div>
 
                   <div className="stock-hero-kpis mono">
-                    <div className="kpi-chip">
-                      <span className="kpi-label">TTM股息率</span>
+                    <div
+                      className="kpi-chip"
+                      title={
+                        selectedAnalysis.orderPlan.usingExpectedDiv
+                          ? '按手动设置的预期年派息计算'
+                          : selectedAnalysis.orderPlan.divsPerYearUsed
+                            ? `按每年 ${selectedAnalysis.orderPlan.divsPerYearUsed} 次干净派息口径计算（防 365D 重叠虚高）`
+                            : '按近 365 日滚动分红计算'
+                      }
+                    >
+                      <span className="kpi-label">
+                        {selectedAnalysis.orderPlan.usingExpectedDiv ? '预期股息率' : '干净股息率'}
+                      </span>
                       <span className="kpi-val" style={{ color: 'var(--r4-buy-color)' }}>
                         {(selectedAnalysis.orderPlan.dy * 100).toFixed(2)}%
                       </span>
                     </div>
                     <div className="kpi-chip">
-                      <span className="kpi-label">近1年派息</span>
+                      <span className="kpi-label">
+                        {selectedAnalysis.orderPlan.usingExpectedDiv ? '预期年派息' : '年度干净派息'}
+                      </span>
                       <span className="kpi-val">{selectedAnalysis.orderPlan.divTtm.toFixed(3)}元</span>
                     </div>
                     <div className="kpi-chip">
@@ -1157,7 +1204,7 @@ export function App() {
               <div className="panel">
                 <div className="panel-header">
                   <h3 className="panel-title">
-                    S5-Pro × R4 历史 B/S 触发明细
+                    S5-Pro × R4-Reserve 历史 B/S 触发明细
                     <span className="badge badge-neutral mono">
                       共 {selectedAnalysis.dailyMarkers.length} 次 · 成T 浅{selectedAnalysis.stats.shallowTCount}/深
                       {selectedAnalysis.stats.deepTCount} · R4调仓 {selectedAnalysis.stats.r4RebalanceCount}次
@@ -1224,10 +1271,11 @@ export function App() {
             <div className="panel empty-state">请选择或添加一只持仓股票</div>
           )}
 
-          {/* Right Rail: Order Plan, R4/R3 Diagnosis, Position Editor */}
+          {/* Right Rail: Order Plan, R4-Reserve/R3 Diagnosis, Position Editor */}
           {selectedAnalysis && (
             <StrategyPanel
               analysis={selectedAnalysis}
+              portfolioReserve={portfolioReserve}
               canRemove={config.stocks.length > MIN_HOLDINGS}
               onUpdatePosition={handleUpdatePosition}
               onQuickFillBuy={handleQuickFillBuy}

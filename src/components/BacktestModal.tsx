@@ -317,6 +317,7 @@ export function BacktestModal({
             bundle.quote,
             bundle.valuations,
             bundle.bondYields,
+            { code: bundle.code, divsPerYear: analysis.position.divsPerYear },
           );
           setExtendedBars(enriched);
         }
@@ -328,7 +329,7 @@ export function BacktestModal({
     return () => {
       cancelled = true;
     };
-  }, [needsBackfill, bundle, entryDate]);
+  }, [needsBackfill, bundle, entryDate, analysis.position.divsPerYear]);
 
   const activeBars = extendedBars ?? analysis.dailyBars;
   const isBackfilling = needsBackfill && backfillState !== 'done';

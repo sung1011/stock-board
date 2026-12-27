@@ -342,19 +342,26 @@ export function runBacktestFromDate(
       }
     }
 
-    // 3. R4 Dividend Yield Cycle Base-Position Rebalance (using prev day DY)
+    // 3. R4-Reserve Dividend Yield Cycle Base-Position Rebalance (deducting in-flight rescue bullets)
     if (options.enableR4 && prev.dy > 0) {
       const curTotPrev = cash + (baseShares + tShares) * prev.rawClose;
       if (prev.dy >= params.dyR4Buy) {
         const targetVal = curTotPrev * 0.4;
         if (baseShares * o < targetVal * 0.85) {
-          const maxAffordable = Math.max(0, cash - 5) / (1 + comm);
+          let reserved = 0;
+          if (tier > 0 && tier < 4) {
+            for (let k = tier; k < 4; k++) {
+              reserved += locked[k] * unitShares * params.mults[k];
+            }
+          }
+          const availCash = Math.max(0, cash - reserved);
+          const maxAffordable = Math.max(0, availCash - 5) / (1 + comm);
           const needCash = Math.min(targetVal - baseShares * o, maxAffordable);
           const addShares = floorLots(needCash / o);
           const gross = addShares * o;
           if (addShares >= 100 && gross > 10000) {
             const fee = Math.max(5, gross * comm);
-            if (cash >= gross + fee) {
+            if (availCash >= gross + fee) {
               baseShares += addShares;
               cash -= gross + fee;
               totalFees += fee;
@@ -365,7 +372,7 @@ export function runBacktestFromDate(
                 date: row.time,
                 kind: 'B_R4',
                 badge: 'B·R4',
-                title: 'R4 深熊黄金坑加底仓',
+                title: 'R4-Reserve 深熊黄金坑加底仓',
                 price: round2(o),
                 shares: addShares,
                 amount: round2(gross),
@@ -375,7 +382,7 @@ export function runBacktestFromDate(
                 tSharesAfter: tShares,
                 cashAfter: round2(cash),
                 equityAfter: round2(cash + (baseShares + tShares) * c),
-                detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%，开盘价推高底仓向 40% 靠拢`,
+                detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%，扣除在途马丁救命子弹预留后推高底仓向 40% 靠拢`,
               });
             }
           }

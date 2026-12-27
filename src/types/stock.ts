@@ -26,6 +26,8 @@ export interface StockPosition {
   tier: 0 | 1 | 2 | 3 | 4;
   lockedHigh: number | null;
   expectedAnnualDiv: number | null;
+  /** Number of cash dividends per year (e.g. 2 for Ping An / CMB); null = 365D rolling auto */
+  divsPerYear?: number | null;
 }
 
 export interface PortfolioConfig {
@@ -218,11 +220,26 @@ export interface DividendNotice {
   message: string;
 }
 
+export interface PortfolioReserveDetail {
+  code: string;
+  name: string;
+  tier: number;
+  labels: string; // e.g. "L2+L3+L4"
+  amount: number; // RMB reserved
+}
+
+export interface PortfolioReserveSummary {
+  totalReservedCash: number;
+  availableR4Cash: number;
+  details: PortfolioReserveDetail[];
+}
+
 export interface LiveOrderPlan {
   lastDate: string;
   lastPrice: number;
   divTtm: number;
   usingExpectedDiv: boolean;
+  divsPerYearUsed: number | null;
   dy: number; // decimal
   ma20Display: number | null;
   ma60Display: number | null;
@@ -238,6 +255,11 @@ export interface LiveOrderPlan {
   baseMarketValue: number;
   tMarketValue: number;
   baseWeightPct: number; // 0..1 of total portfolio equity
+  reservedRescueCash: number;
+  reservedRescueLabels: string;
+  portfolioReservedCash: number;
+  availableR4Cash: number;
+  r4BlockedByReserve: boolean;
   r4Zone: R4Zone;
   r4Summary: string;
   r4TargetWeight: number | null;

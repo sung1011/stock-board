@@ -9,6 +9,8 @@ import type {
   LiveQuote,
   NextBuyOrder,
   NextSellOrder,
+  PortfolioReserveDetail,
+  PortfolioReserveSummary,
   R3Zone,
   R4ActionGuidance,
   R4Zone,
@@ -143,6 +145,87 @@ function calcRollingPercentileRank(
   return out;
 }
 
+export interface CleanDividendOptions {
+  code?: string;
+  divsPerYear?: number | null;
+}
+
+interface GroupedDividendEvent {
+  exDate: string;
+  ms: number;
+  cashPerShare: number;
+}
+
+function normalizeDividendEvents(dividends: DividendRecord[]): GroupedDividendEvent[] {
+  const byDate = new Map<string, number>();
+  for (const d of dividends) {
+    if (!d.exDate || !Number.isFinite(d.cashPerShare) || d.cashPerShare <= 0) continue;
+    byDate.set(d.exDate, (byDate.get(d.exDate) ?? 0) + d.cashPerShare);
+  }
+  return Array.from(byDate.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([exDate, cashPerShare]) => ({
+      exDate,
+      ms: parseDateMs(exDate),
+      cashPerShare,
+    }));
+}
+
+function calcCleanAnnualDividendFromEvents(
+  dateStr: string,
+  events: GroupedDividendEvent[],
+  options?: CleanDividendOptions,
+): number {
+  if (events.length === 0) return 0;
+  const targetMs = parseDateMs(dateStr);
+  const past = events.filter((e) => e.ms <= targetMs);
+  if (past.length === 0) return 0;
+
+  const code = options?.code?.trim();
+  const explicitN =
+    options?.divsPerYear !== undefined && options?.divsPerYear !== null && options.divsPerYear >= 1
+      ? Math.floor(options.divsPerYear)
+      : null;
+
+  // CMB (600036) exact Colab Cell 9 transition rule: switched from 1x/year to 2x/year in 2026-01
+  if (code === '600036' && (explicitN === null || explicitN === 2)) {
+    if (dateStr >= '2026-01-16' && dateStr < '2026-07-10') {
+      return 2.016;
+    }
+    if (dateStr >= '2026-07-10') {
+      return past.slice(-2).reduce((sum, e) => sum + e.cashPerShare, 0);
+    }
+    return past[past.length - 1].cashPerShare;
+  }
+
+  // Ping An (601318) or any stock with explicit divsPerYear (e.g. 1, 2, 4)
+  const n = explicitN ?? (code === '601318' ? 2 : null);
+  if (n !== null) {
+    return past.slice(-n).reduce((sum, e) => sum + e.cashPerShare, 0);
+  }
+
+  // Generic auto fallback: 365D rolling window
+  const windowStart = targetMs - 365 * DAY_MS;
+  let total = 0;
+  for (const e of past) {
+    if (e.ms > windowStart) total += e.cashPerShare;
+  }
+  return total;
+}
+
+/**
+ * Clean annual cash dividend per share (matching Colab Cell 9 & Cell 10):
+ * Sums the latest N payouts per year (`divsPerYear`) instead of a naive 365D sum
+ * to prevent ex-date calendar drift or CMB's 2026 1x->2x transition from inflating DY.
+ */
+export function calcCleanAnnualDividend(
+  dateStr: string,
+  dividends: DividendRecord[],
+  options?: CleanDividendOptions,
+): number {
+  return calcCleanAnnualDividendFromEvents(dateStr, normalizeDividendEvents(dividends), options);
+}
+
 export function calcRollingTtmDividend(dateStr: string, dividends: DividendRecord[]): number {
   const targetMs = parseDateMs(dateStr);
   const windowStart = targetMs - 365 * DAY_MS;
@@ -162,6 +245,7 @@ export function enrichDailyBars(
   quote?: LiveQuote,
   valuations: ValuationPoint[] = [],
   bondYields: BondYieldPoint[] = [],
+  divOptions?: CleanDividendOptions,
 ): EnrichedBar[] {
   const qfqCloses = bars.map((b) => b.close);
   const volumes = bars.map((b) => b.volume);
@@ -171,6 +255,11 @@ export function enrichDailyBars(
   const volMa5s = calcSma(volumes, 5);
   const volMa20s = calcSma(volumes, 20);
   const macd = calcMacd(qfqCloses);
+  const divEvents = normalizeDividendEvents(dividends);
+  const resolvedDivOpts: CleanDividendOptions = {
+    code: divOptions?.code ?? quote?.code,
+    divsPerYear: divOptions?.divsPerYear,
+  };
 
   const pbSeries: Array<number | null> = [];
   const peSeries: Array<number | null> = [];
@@ -180,7 +269,7 @@ export function enrichDailyBars(
 
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
-    let divTtm = calcRollingTtmDividend(b.time, dividends);
+    let divTtm = calcCleanAnnualDividendFromEvents(b.time, divEvents, resolvedDivOpts);
     let dy = b.rawClose > 0 ? divTtm / b.rawClose : 0;
 
     if (dividends.length === 0 && quote?.dyTtm !== null && quote?.dyTtm !== undefined && quote.dyTtm > 0) {
@@ -372,12 +461,19 @@ export function simulateS5ProR4(
       }
     }
 
-    // 2. R4 Dividend Yield Cycle Base-Position Rebalance (using prev day DY)
+    // 2. R4-Reserve Dividend Yield Cycle Base-Position Rebalance (deducting in-flight martingale rescue bullets!)
     const curTotPrev = cash + (baseShares + tShares) * prev.rawClose;
     if (prev.dy >= params.dyR4Buy) {
       const targetVal = curTotPrev * 0.4;
       if (baseShares * o < targetVal * 0.85) {
-        const need = Math.min(targetVal - baseShares * o, cash / (1 + comm));
+        let reserved = 0;
+        if (tier > 0 && tier < 4) {
+          let remMult = 0;
+          for (let k = tier; k < 4; k++) remMult += params.mults[k];
+          reserved = remMult * unitCash;
+        }
+        const availCash = Math.max(0, cash - reserved);
+        const need = Math.min(targetVal - baseShares * o, availCash / (1 + comm));
         if (need > 10000) {
           const fee = Math.max(5, need * comm);
           baseShares += need / o;
@@ -387,10 +483,10 @@ export function simulateS5ProR4(
             time: row.time,
             kind: 'B_R4',
             shortLabel: 'B·R4',
-            title: 'R4 深熊黄金坑加底仓',
+            title: 'R4-Reserve 深熊黄金坑加底仓',
             rawPrice: round2(o),
             qfqPrice: round2(toQfq(o)),
-            detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%，按开盘价 ${o.toFixed(2)} 推高底仓至 40%`,
+            detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%，扣除在途马丁救命子弹预留后按开盘价 ${o.toFixed(2)} 推高底仓至 40%`,
           });
         }
       }
@@ -592,7 +688,71 @@ export function evaluateDividendNotice(
 }
 
 /**
- * Exact port of Cell 10 (`generate_morning_report`) + S5-Pro × R4 complete specification rules.
+ * Pass 1 across all portfolio holdings (matching Colab Cell 10):
+ * Computes total rescue bullets that MUST be reserved for every in-flight martingale (0 < tier < 4)
+ * so R4 golden-pit base additions only deploy genuinely surplus cash and never starve L4 rescue cash.
+ */
+export function computePortfolioReserve(
+  stocks: StockPosition[],
+  bundles: Record<string, StockMarketBundle>,
+  params: StrategyParams,
+  sharedCash: number,
+  session?: { isBeforeTailConfirm?: boolean; todayCst?: string },
+): PortfolioReserveSummary {
+  let totalReservedCash = 0;
+  const details: PortfolioReserveDetail[] = [];
+
+  for (const pos of stocks) {
+    if (pos.tier <= 0 || pos.tier >= 4) continue;
+    const bundle = bundles[pos.code];
+    if (!bundle || bundle.dailyBars.length === 0) continue;
+
+    const bars = bundle.dailyBars;
+    const qfqCloses = bars.map((b) => b.close);
+    const ma60s = calcSma(qfqCloses, 60);
+    const lastIdx = bars.length - 1;
+    const usePrevBar =
+      Boolean(session?.isBeforeTailConfirm) &&
+      Boolean(session?.todayCst) &&
+      bars[lastIdx].time === session?.todayCst &&
+      bars.length >= 2;
+    const refIdx = usePrevBar ? lastIdx - 1 : lastIdx;
+    const ma60 = ma60s[refIdx];
+    const prevMa60 = refIdx > 0 ? ma60s[refIdx - 1] : null;
+    const isBearMa60 =
+      ma60 !== null && prevMa60 !== null && bars[refIdx].close < ma60 && ma60 - prevMa60 < 0;
+    const stepMult = isBearMa60 ? params.bearMult : 1.0;
+
+    const recent60 = bars.slice(-60);
+    const high60d = recent60.reduce((mx, b) => Math.max(mx, b.rawHigh), 0);
+    const anchorHigh = pos.lockedHigh !== null && pos.lockedHigh > 0 ? pos.lockedHigh : high60d;
+    const levels = buildLadderLevels(anchorHigh, params.steps, stepMult);
+
+    let remCash = 0;
+    const remLabels: string[] = [];
+    for (let k: number = pos.tier; k < 4; k++) {
+      remCash += levels[k] * pos.unitShares * params.mults[k];
+      remLabels.push(`L${k + 1}`);
+    }
+    totalReservedCash += remCash;
+    details.push({
+      code: pos.code,
+      name: bundle.name || pos.name,
+      tier: pos.tier,
+      labels: remLabels.join('+'),
+      amount: remCash,
+    });
+  }
+
+  return {
+    totalReservedCash,
+    availableR4Cash: Math.max(0, sharedCash - totalReservedCash),
+    details,
+  };
+}
+
+/**
+ * Exact port of Cell 10 (`generate_morning_report`) + S5-Pro × R4-Reserve specification rules.
  */
 export function computeLiveOrderPlan(
   bars: EnrichedBar[],
@@ -604,6 +764,7 @@ export function computeLiveOrderPlan(
   totalPortfolioEquity: number,
   dividends: DividendRecord[] = [],
   options?: { isBeforeTailConfirm?: boolean; todayCst?: string },
+  portfolioReserve?: PortfolioReserveSummary,
 ): LiveOrderPlan {
   const last = bars[bars.length - 1];
   const lastPrice = quote.price > 0 ? quote.price : last.rawClose;
@@ -624,6 +785,12 @@ export function computeLiveOrderPlan(
     position.expectedAnnualDiv !== null &&
     position.expectedAnnualDiv !== undefined &&
     position.expectedAnnualDiv > 0;
+  const divsPerYearUsed =
+    position.divsPerYear !== undefined
+      ? position.divsPerYear
+      : position.code === '601318' || position.code === '600036'
+        ? 2
+        : null;
   const divTtm = usingExpectedDiv ? (position.expectedAnnualDiv as number) : last.divTtm;
   const dy = divTtm > 0 && lastPrice > 0 ? divTtm / lastPrice : (quote.dyTtm ?? 0) / 100;
 
@@ -634,6 +801,21 @@ export function computeLiveOrderPlan(
   const levels = buildLadderLevels(anchorHigh, params.steps, stepMult);
   const maxTier: 2 | 4 = dy >= params.dyGateDeep ? 4 : 2;
   const keepAllowed = sharedCash >= cashFloor;
+
+  // In-flight rescue bullet reservation for this stock (0 < tier < 4)
+  let reservedRescueCash = 0;
+  let reservedRescueLabels = '';
+  if (position.tier > 0 && position.tier < 4) {
+    const lbls: string[] = [];
+    for (let k: number = position.tier; k < 4; k++) {
+      reservedRescueCash += levels[k] * position.unitShares * params.mults[k];
+      lbls.push(`L${k + 1}`);
+    }
+    reservedRescueLabels = lbls.join('+');
+  }
+  const portfolioReservedCash = portfolioReserve?.totalReservedCash ?? reservedRescueCash;
+  const availableR4Cash =
+    portfolioReserve?.availableR4Cash ?? Math.max(0, sharedCash - portfolioReservedCash);
 
   const baseMarketValue = position.baseShares * lastPrice;
   const tMarketValue = position.tShares * lastPrice;
@@ -696,10 +878,11 @@ export function computeLiveOrderPlan(
     };
   }
 
-  // R4 Dividend Yield Cycle Diagnosis (with ±15% deviation & > 10,000 RMB anti-churn buffer)
+  // R4-Reserve Dividend Yield Cycle Diagnosis (with ±15% buffer, >10k RMB threshold & rescue reserve!)
   let r4Zone: R4Zone = 'neutral';
   let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S5-Pro 做 T`;
   let r4TargetWeight: number | null = null;
+  let r4BlockedByReserve = false;
   let r4Action: R4ActionGuidance = {
     action: 'hold',
     targetWeight: null,
@@ -713,29 +896,37 @@ export function computeLiveOrderPlan(
     r4Zone = 'golden_pit';
     r4TargetWeight = 0.4;
     const targetVal = totalPortfolioEquity * 0.4;
-    const need = Math.min(Math.max(0, targetVal - baseMarketValue), sharedCash);
-    const shouldAct = baseMarketValue < targetVal * 0.85 && need > 10000;
+    const gap = Math.max(0, targetVal - baseMarketValue);
+    const belowBuffer = baseMarketValue < targetVal * 0.85;
+    const safeAdd = Math.min(gap, availableR4Cash);
+    const shouldAct = belowBuffer && safeAdd >= 10000;
+    r4BlockedByReserve = belowBuffer && gap >= 10000 && safeAdd < 10000 && portfolioReservedCash > 0;
     const suggestedShares =
-      shouldAct && lastPrice > 0 ? Math.floor(need / lastPrice / 100) * 100 : 0;
+      shouldAct && lastPrice > 0 ? Math.floor(safeAdd / lastPrice / 100) * 100 : 0;
     r4Action = {
       action: shouldAct && suggestedShares >= 100 ? 'buy_base' : 'hold',
       targetWeight: 0.4,
       targetValue: targetVal,
-      diffValue: need,
+      diffValue: safeAdd,
       suggestedShares,
-      withinBuffer: !shouldAct,
+      withinBuffer: !belowBuffer,
     };
     const targetWan = (targetVal / 10000).toFixed(1);
-    r4Summary =
-      r4Action.action === 'buy_base'
-        ? `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 偏离超 15%，建议增厚底仓约 ${suggestedShares} 股（${(need / 10000).toFixed(2)} 万）推向 40%（${targetWan} 万）`
-        : `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已在 40% 目标 ±15% 缓冲带内或可用现金不足，暂无需调仓`;
+    if (r4Action.action === 'buy_base') {
+      r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 目标底仓 40%（${targetWan} 万，当前 ${(baseWeightPct * 100).toFixed(1)}%），扣除救命子弹预留后可安全加底仓约 ${(safeAdd / 10000).toFixed(2)} 万（约 ${suggestedShares} 股）`;
+    } else if (r4BlockedByReserve) {
+      r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · ⏸️ 富余现金不足 1 万（优先保留 ${(portfolioReservedCash / 10000).toFixed(2)} 万在途马丁救命子弹），暂不加底仓`;
+    } else if (belowBuffer) {
+      r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · ⏸️ 富余现金不足 1 万，暂不加底仓`;
+    } else {
+      r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已达标（接近 40%），稳拿高息`;
+    }
   } else if (dy > 0 && dy < params.dyR4Sell) {
     r4Zone = 'overheated';
     r4TargetWeight = 0.15;
     const targetVal = totalPortfolioEquity * 0.15;
     const excess = Math.max(0, baseMarketValue - targetVal);
-    const shouldAct = baseMarketValue > targetVal * 1.15 && excess > 10000;
+    const shouldAct = baseMarketValue > targetVal * 1.15 && excess >= 10000;
     const suggestedShares =
       shouldAct && lastPrice > 0
         ? Math.min(position.baseShares, Math.floor(excess / lastPrice / 100) * 100)
@@ -752,7 +943,7 @@ export function computeLiveOrderPlan(
     r4Summary =
       r4Action.action === 'sell_base'
         ? `过热泡沫区 (DY ${(dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%) · 偏离超 15%，建议主动减底仓约 ${suggestedShares} 股（${(excess / 10000).toFixed(2)} 万）回落至 15%（${targetWan} 万）`
-        : `过热泡沫区 (DY ${(dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已处于 15% 缓冲带内，暂无需减仓`;
+        : `过热泡沫区 (DY ${(dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%) · 当前底仓 ${(baseWeightPct * 100).toFixed(1)}% 已处于防守水位，暂无需减仓`;
   }
 
   // R3 Dual-Filter Reference (MA120 ±3% + DY)
@@ -768,7 +959,7 @@ export function computeLiveOrderPlan(
       r3Summary = '破位且偏贵 (破 MA120-3% 且 DY<4.2%) · 建议防守减仓至 18%';
     } else if (maRefBar.close < ma120 * 0.97) {
       r3Zone = 'bear_cheap';
-      r3Summary = '破位但便宜 (破 MA120-3% 且 DY≥4.2%) · 绝不割底仓，按宽漏斗抄底';
+      r3Summary = '破位但便宜 (破 MA120-3% 且 DY≥4.2%) · 绝不割底仓，留现金按宽漏斗抄底';
     }
   }
 
@@ -804,7 +995,9 @@ export function computeLiveOrderPlan(
     alertLabel = `R4 过热减仓 · DY ${(dy * 100).toFixed(2)}%`;
   } else if (r4Zone === 'golden_pit') {
     alertSeverity = 'r4_buy';
-    alertLabel = `R4 黄金坑 · DY ${(dy * 100).toFixed(2)}%`;
+    alertLabel = r4BlockedByReserve
+      ? `R4 黄金坑·保子弹`
+      : `R4 黄金坑 · DY ${(dy * 100).toFixed(2)}%`;
   } else if (r4Zone === 'overheated') {
     alertSeverity = 'r4_sell';
     alertLabel = `R4 过热区 · DY ${(dy * 100).toFixed(2)}%`;
@@ -818,6 +1011,7 @@ export function computeLiveOrderPlan(
     lastPrice,
     divTtm,
     usingExpectedDiv,
+    divsPerYearUsed,
     dy,
     ma20Display: last.ma20,
     ma60Display: last.ma60,
@@ -833,6 +1027,11 @@ export function computeLiveOrderPlan(
     baseMarketValue,
     tMarketValue,
     baseWeightPct,
+    reservedRescueCash,
+    reservedRescueLabels,
+    portfolioReservedCash,
+    availableR4Cash,
+    r4BlockedByReserve,
     r4Zone,
     r4Summary,
     r4TargetWeight,
@@ -854,6 +1053,7 @@ export function enrichWeeklyBars(
   bondYields: BondYieldPoint[] = [],
   percentileWindow = 150,
   percentileMinSamples = 20,
+  divOptions?: CleanDividendOptions,
 ): WeeklyEnrichedBar[] {
   const closes = weeklyBars.map((b) => b.close);
   const volumes = weeklyBars.map((b) => b.volume);
@@ -862,6 +1062,11 @@ export function enrichWeeklyBars(
   const ma60s = calcSma(closes, 60);
   const volMa5s = calcSma(volumes, 5);
   const macd = calcMacd(closes);
+  const divEvents = normalizeDividendEvents(dividends);
+  const resolvedDivOpts: CleanDividendOptions = {
+    code: divOptions?.code ?? quote?.code,
+    divsPerYear: divOptions?.divsPerYear,
+  };
 
   const pbSeries: Array<number | null> = [];
   const peSeries: Array<number | null> = [];
@@ -878,7 +1083,7 @@ export function enrichWeeklyBars(
       }
     }
     const approxRawClose = b.close + futureDivs;
-    const divTtm = calcRollingTtmDividend(b.time, dividends);
+    const divTtm = calcCleanAnnualDividendFromEvents(b.time, divEvents, resolvedDivOpts);
     let dy: number | null = null;
     if (divTtm > 0 && approxRawClose > 0) {
       dy = divTtm / approxRawClose;
@@ -950,8 +1155,9 @@ export function enrichMonthlyBars(
   quote?: LiveQuote,
   valuations: ValuationPoint[] = [],
   bondYields: BondYieldPoint[] = [],
+  divOptions?: CleanDividendOptions,
 ): WeeklyEnrichedBar[] {
-  return enrichWeeklyBars(monthlyBars, dividends, quote, valuations, bondYields, 36, 12);
+  return enrichWeeklyBars(monthlyBars, dividends, quote, valuations, bondYields, 36, 12, divOptions);
 }
 
 export function mapDailyMarkersToWeekly(
@@ -1051,13 +1257,19 @@ export function analyzeStock(
   totalPortfolioEquity: number,
   stockCount: number,
   session?: { isBeforeTailConfirm?: boolean; todayCst?: string },
+  portfolioReserve?: PortfolioReserveSummary,
 ): StockAnalysis {
+  const divOptions: CleanDividendOptions = {
+    code: position.code,
+    divsPerYear: position.divsPerYear,
+  };
   const dailyBars = enrichDailyBars(
     bundle.dailyBars,
     bundle.dividends,
     bundle.quote,
     bundle.valuations,
     bundle.bondYields,
+    divOptions,
   );
   const weeklyBars = enrichWeeklyBars(
     bundle.weeklyBars,
@@ -1065,6 +1277,9 @@ export function analyzeStock(
     bundle.quote,
     bundle.valuations,
     bundle.bondYields,
+    150,
+    20,
+    divOptions,
   );
   const monthlyBars = enrichMonthlyBars(
     bundle.monthlyBars ?? [],
@@ -1072,6 +1287,7 @@ export function analyzeStock(
     bundle.quote,
     bundle.valuations,
     bundle.bondYields,
+    divOptions,
   );
   const { markers: dailyMarkers, stats } = simulateS5ProR4(
     dailyBars,
@@ -1093,6 +1309,7 @@ export function analyzeStock(
     totalPortfolioEquity,
     bundle.dividends,
     session,
+    portfolioReserve,
   );
 
   return {
@@ -1115,6 +1332,7 @@ export function buildMorningTextReport(
   analyses: StockAnalysis[],
   sharedCash: number,
   cashFloor: number,
+  portfolioReserve?: PortfolioReserveSummary,
 ): string {
   if (analyses.length === 0) return '';
   const stockEq = analyses.reduce(
@@ -1125,35 +1343,52 @@ export function buildMorningTextReport(
   const keepAllowed = sharedCash >= cashFloor;
   const latestDate = analyses[0].orderPlan.lastDate;
 
+  const totalReserved =
+    portfolioReserve?.totalReservedCash ??
+    analyses.reduce((sum, a) => sum + a.orderPlan.reservedRescueCash, 0);
+  const availR4Cash = portfolioReserve?.availableR4Cash ?? Math.max(0, sharedCash - totalReserved);
+  const reserveDetails =
+    portfolioReserve?.details.map((d) => `${d.name}(${d.labels}需${(d.amount / 10000).toFixed(2)}万)`) ??
+    analyses
+      .filter((a) => a.orderPlan.reservedRescueCash > 0)
+      .map(
+        (a) =>
+          `${a.position.name}(${a.orderPlan.reservedRescueLabels}需${(a.orderPlan.reservedRescueCash / 10000).toFixed(2)}万)`,
+      );
+  const resStr =
+    reserveDetails.length > 0 ? reserveDetails.join('，') : '无在途套牢T仓（0.00万）';
+
   const lines: string[] = [
-    `📊 【S5-Pro × R4 早盘实盘策略报告】  行情日: ${latestDate}`,
-    `💰 账户总资产: ${(totalEq / 10000).toFixed(2)}万 | 共享现金池: ${(sharedCash / 10000).toFixed(2)}万 (${keepAllowed ? '✅ 正常·允许卖三留一' : '⚠️ 低于红线·100%全卖回血'})`,
+    `📊 【S5-Pro × R4-Reserve 每日 08:40 早盘策略报告】  最新行情日: ${latestDate}`,
+    `💰 账户总资产: ${(totalEq / 10000).toFixed(2)}万 | 共享现金池: ${(sharedCash / 10000).toFixed(2)}万 (${keepAllowed ? '✅ 正常·允许卖三留一' : '⚠️ 低于红线·暂停留一，100%全卖回血'})`,
+    `🛡️ 在途救命子弹预留: ${(totalReserved / 10000).toFixed(2)}万 [${resStr}] -> R4 可动用富余现金: ${(availR4Cash / 10000).toFixed(2)}万`,
     '------------------------------------------------------------',
   ];
 
   for (const a of analyses) {
     const p = a.orderPlan;
     const pos = a.position;
-    const divLabel = p.usingExpectedDiv ? '人工预期派息' : '近一年派息';
+    const divLabel = p.usingExpectedDiv ? '人工预期派息' : '年度干净派息';
+    const dyLabel = p.usingExpectedDiv ? '预期股息率' : '真实股息率';
     lines.push(
-      `\n▶ 【${pos.name} (${pos.code})】 最新: ${p.lastPrice.toFixed(2)} | ${divLabel}: ${p.divTtm.toFixed(3)} | ${p.usingExpectedDiv ? '预期' : 'TTM'}股息率: ${(p.dy * 100).toFixed(2)}%`,
+      `\n▶ 【${pos.name} (${pos.code})】 最新: ${p.lastPrice.toFixed(2)} | ${divLabel}: ${p.divTtm.toFixed(3)} | ${dyLabel}: ${(p.dy * 100).toFixed(2)}%`,
     );
     lines.push(
-      `   • 14:55 均线参考: MA20=${p.ma20Display?.toFixed(2) ?? '--'} | MA60=${p.ma60Display?.toFixed(2) ?? '--'} | MA120=${p.ma120Display?.toFixed(2) ?? '--'}`,
+      `   • 均线参考（14:55尾盘确认，早盘严禁挂止损）: MA20=${p.ma20Display?.toFixed(2) ?? '--'} | MA60=${p.ma60Display?.toFixed(2) ?? '--'} | MA120=${p.ma120Display?.toFixed(2) ?? '--'}`,
     );
     lines.push(
       `   • 熊市熔断: ${p.isBearMa60 ? `🔴 开启 (步长×${p.stepMult})` : '🟢 关闭 (步长×1.0)'} | 估值门控: ${p.maxTier === 4 ? '允许 L1~L4' : '⚠️ 高估仅限 L1~L2'}`,
     );
-    lines.push(`   • [R4 股息率周期]: ${p.r4Summary}`);
-    lines.push(`   • [R3 双滤网参考]: ${p.r3Summary}`);
+    lines.push(`   • [R4-Reserve]: ${p.r4Summary}`);
+    lines.push(`   • [R3双滤网]:   ${p.r3Summary}`);
     if (p.dividendNotice) {
       lines.push(`   ⚠️ [除息专项纪律]: ${p.dividendNotice.message}`);
     }
-    lines.push(`   📌 09:15–09:25 限价挂单指令（基准高点锚定: ${p.anchorHigh.toFixed(2)}）：`);
+    lines.push(`   📌 今日 09:15–09:25 普通限价挂单指令（基准高点锚定: ${p.anchorHigh.toFixed(2)}）：`);
 
     if (p.nextBuy) {
       lines.push(
-        `      [买单] 挂 L${p.nextBuy.tier} 限价买入: ${p.nextBuy.price.toFixed(2)} 元 × ${p.nextBuy.shares} 股 (需 ${(p.nextBuy.amount / 10000).toFixed(2)}万 | ${p.nextBuy.cashTierLabel})`,
+        `      [买单] 挂 L${p.nextBuy.tier} 限价买入: ${p.nextBuy.price.toFixed(2)} 元 × ${p.nextBuy.shares} 股 (需资金 ${(p.nextBuy.amount / 10000).toFixed(2)}万 | 来源: ${p.nextBuy.cashTierLabel})`,
       );
       const rem = p.levels
         .slice(pos.tier, p.maxTier)

@@ -1,8 +1,9 @@
-import { ArrowDownCircle, ArrowUpCircle, ShieldAlert, Trash2 } from 'lucide-react';
-import type { StockAnalysis, StockPosition } from '../types/stock';
+import { ArrowDownCircle, ArrowUpCircle, Shield, ShieldAlert, Trash2 } from 'lucide-react';
+import type { PortfolioReserveSummary, StockAnalysis, StockPosition } from '../types/stock';
 
 interface StrategyPanelProps {
   analysis: StockAnalysis;
+  portfolioReserve: PortfolioReserveSummary;
   canRemove: boolean;
   onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
   onQuickFillBuy: (code: string) => void;
@@ -12,6 +13,7 @@ interface StrategyPanelProps {
 
 export function StrategyPanel({
   analysis,
+  portfolioReserve,
   canRemove,
   onUpdatePosition,
   onQuickFillBuy,
@@ -205,12 +207,12 @@ export function StrategyPanel({
         </div>
       </div>
 
-      {/* 2. R4 Dividend Yield Cycle & R3 Reference */}
+      {/* 2. R4-Reserve Dividend Yield Cycle & R3 Reference */}
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">R4 股息率周期 · R3 参考</h2>
+          <h2 className="panel-title">R4-Reserve 股息率周期 · R3</h2>
           <span className="badge badge-r4-buy mono">
-            {orderPlan.usingExpectedDiv ? '预期' : 'TTM'} {dyPct.toFixed(2)}%
+            {orderPlan.usingExpectedDiv ? '预期' : '干净DY'} {dyPct.toFixed(2)}%
           </span>
         </div>
         <div className="card-body">
@@ -227,6 +229,30 @@ export function StrategyPanel({
             </div>
           </div>
 
+          {/* R4-Reserve Rescue Bullet Audit */}
+          <div
+            id="r4-reserve-audit"
+            className={`diag-box ${portfolioReserve.totalReservedCash > 0 ? 'r4-sell' : ''}`}
+            style={{ fontSize: 11.5 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontWeight: 600 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+                <Shield size={13} />
+                在途救命子弹预留
+              </span>
+              <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+                R4富余 <strong>{(portfolioReserve.availableR4Cash / 10000).toFixed(2)}万</strong>
+              </span>
+            </div>
+            <div className="mono" style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
+              {portfolioReserve.details.length > 0
+                ? `预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)}万 · ${portfolioReserve.details
+                    .map((d) => `${d.name}(${d.labels}需${(d.amount / 10000).toFixed(2)}万)`)
+                    .join('，')}`
+                : '预留 0.00万 · 无在途套牢 T 仓，共享现金池可全额参与 R4 评估'}
+            </div>
+          </div>
+
           <div
             className={`diag-box ${
               orderPlan.r4Zone === 'golden_pit'
@@ -236,7 +262,7 @@ export function StrategyPanel({
                   : ''
             }`}
           >
-            <strong>[R4 股息率周期]</strong> {orderPlan.r4Summary}
+            <strong>[R4-Reserve]</strong> {orderPlan.r4Summary}
           </div>
 
           <div className="diag-box">
@@ -378,10 +404,28 @@ export function StrategyPanel({
               />
             </div>
 
-            <div className="field" style={{ gridColumn: '1 / -1' }}>
-              <label htmlFor="inp-expected-div">
-                预期年派息（元/股 · 留空自动用 TTM {orderPlan.divTtm.toFixed(3)}，防砍分红价值陷阱）
-              </label>
+            <div className="field">
+              <label htmlFor="inp-divs-per-year">每年派息次数（防重叠）</label>
+              <select
+                id="inp-divs-per-year"
+                className="input"
+                value={position.divsPerYear ?? 'auto'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdatePosition(position.code, {
+                    divsPerYear: val === 'auto' ? null : Number(val),
+                  });
+                }}
+              >
+                <option value="2">2 次/年（中报+年报）</option>
+                <option value="1">1 次/年（仅年报）</option>
+                <option value="4">4 次/年（季度派息）</option>
+                <option value="auto">自动（365日滚动）</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-expected-div">预期年派息（元/股·防砍息）</label>
               <input
                 id="inp-expected-div"
                 type="number"
@@ -389,7 +433,7 @@ export function StrategyPanel({
                 min={0}
                 className="input"
                 value={position.expectedAnnualDiv ?? ''}
-                placeholder={`自动 TTM ${orderPlan.divTtm.toFixed(3)} 元/股`}
+                placeholder={`干净 ${orderPlan.divTtm.toFixed(3)}`}
                 onChange={(e) => {
                   const val = e.target.value.trim();
                   onUpdatePosition(position.code, {

@@ -41,6 +41,14 @@ export function loadPortfolioConfig(): PortfolioConfig {
           Number(s.expectedAnnualDiv) > 0
             ? Number(s.expectedAnnualDiv)
             : null,
+        divsPerYear:
+          s.divsPerYear === null
+            ? null
+            : [1, 2, 4].includes(Number(s.divsPerYear))
+              ? Number(s.divsPerYear)
+              : s.code === '601318' || s.code === '600036'
+                ? 2
+                : null,
       }));
 
     if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);

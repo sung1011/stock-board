@@ -282,7 +282,7 @@ export function MorningReportModal({ reportText, onClose }: MorningReportModalPr
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="08:40 早盘一键挂单报告">
         <div className="panel-header">
-          <h2 className="panel-title">每日 08:40 早盘挂单助手（S5-Pro × R4）</h2>
+          <h2 className="panel-title">每日 08:40 早盘挂单助手（S5-Pro × R4-Reserve）</h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
@@ -747,23 +747,24 @@ export function StrategySpecModal({ onClose }: { onClose: () => void }) {
         aria-label="S5-Pro × R4 策略说明书"
       >
         <div className="panel-header">
-          <h2 className="panel-title">S5-Pro × R4 策略完整说明书与执行铁律</h2>
+          <h2 className="panel-title">S5-Pro × R4-Reserve 策略完整说明书与执行铁律</h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
         </div>
         <div className="modal-body" style={{ fontSize: 12.5, lineHeight: 1.65 }}>
           <div className="diag-box r4-buy">
-            <strong>核心思想：</strong>宏观用「TTM 股息率」管底仓（牛市山顶敢减、深熊谷底敢加），微观用「S5-Pro 宽漏斗」做波段（平时高抛低吸，大跌守住现金池）。
+            <strong>核心思想：</strong>宏观用「干净年度股息率」管底仓（牛市山顶敢减、深熊谷底先留救命子弹再加），微观用「S5-Pro 宽漏斗」做波段（平时高抛低吸，大跌绝不抢占 L4 救命钱）。
           </div>
 
           <div>
-            <strong>一、R4 股息率大周期底仓切换（牛熊温度计）</strong>
+            <strong>一、R4-Reserve 股息率大周期底仓切换（含预留救命子弹）</strong>
             <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              <li><strong>干净年度股息率口径</strong>：平安与招行（2026年起改为一年两次）按最新完整年度 <strong>2 次真实派息</strong>求和，杜绝简单 365 日滚动因除息日微移或年报+中报重叠导致的股息率虚高。</li>
               <li><strong>过热泡沫区（DY &lt; 3.2%）</strong>：单股目标底仓降至 <strong>15%</strong>，锁住牛市利润。</li>
               <li><strong>合理震荡区（3.2% ~ 5.0%）</strong>：底仓维持不动吃息，正常跑 S5-Pro 做 T。</li>
-              <li><strong>深熊黄金坑（DY ≥ 5.0%）</strong>：单股目标底仓推高至 <strong>40%</strong>，大胆调用共享现金池增厚底仓。</li>
-              <li><strong>防折腾缓冲</strong>：仅当实际底仓市值偏离目标 <strong>±15% 以上</strong> 且单次调仓金额 <strong>&gt; 1 万元</strong> 时执行。</li>
+              <li><strong>深熊黄金坑（DY ≥ 5.0%）</strong>：目标底仓推高至 <strong>40%</strong>，但必须先从共享现金池扣除<strong>所有在途马丁（tier 1~3）剩余档位救命子弹</strong>，仅动用富余现金加底仓，绝不抢占 L4 救命钱。</li>
+              <li><strong>防折腾缓冲</strong>：仅当实际底仓市值偏离目标 <strong>±15% 以上</strong> 且安全可用调仓金额 <strong>≥ 1 万元</strong> 时执行。</li>
             </ul>
           </div>
 
@@ -776,7 +777,7 @@ export function StrategySpecModal({ onClose }: { onClose: () => void }) {
                 (2格·货基/国债ETF) → L4 <span className="mono">-13.0%</span> (3格·场外活期)，常态累计{' '}
                 <span className="mono">-29.4%</span>，熊市熔断 ×1.5 累计 <span className="mono">-41.5%</span>。
               </li>
-              <li><strong>估值门控</strong>：TTM 股息率 <strong>&lt; 4.0%</strong> 仅限 L1~L2 轻仓波段，严禁启动 L3/L4 倍投。</li>
+              <li><strong>估值门控</strong>：干净年度股息率 <strong>&lt; 4.0%</strong> 仅限 L1~L2 轻仓波段，严禁启动 L3/L4 倍投。</li>
               <li><strong>熊市熔断</strong>：昨日收盘跌破 MA60 且 MA60 向下倾斜，未成交后续步长一次性 <strong>×1.5</strong>。</li>
               <li>
                 <strong>分级止盈与 20 万红线</strong>：L1/L2 均价 <span className="mono">+4.0%</span> 100% 全卖复位；L3/L4 均价{' '}

@@ -3,15 +3,18 @@ import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
 import { mergeMonthlyWithLiveQuote, trimNegativeQfqPrefix } from '../services/marketData';
 import {
   buildLadderLevels,
+  buildMorningTextReport,
+  calcCleanAnnualDividend,
   calcRollingTtmDividend,
   computeLiveOrderPlan,
+  computePortfolioReserve,
   enrichDailyBars,
   enrichMonthlyBars,
   mapDailyMarkersToMonthly,
   mapDailyMarkersToWeekly,
   simulateS5ProR4,
 } from './s5ProR4';
-import type { DailyBar, DividendRecord, LiveQuote, RawKlineBar, StockPosition } from '../types/stock';
+import type { DailyBar, DividendRecord, LiveQuote, RawKlineBar, StockMarketBundle, StockPosition } from '../types/stock';
 
 function makeDailySeries(prices: number[], startDate = '2025-01-02', divByIndex: Record<number, number> = {}): DailyBar[] {
   const start = Date.UTC(
@@ -381,5 +384,163 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     );
     expect(mapped).toHaveLength(2); // B1+B2 merged into 1 buy marker, S separate
     expect(mapped.find((m) => m.kind === 'B_S5')?.shortLabel).toBe('B1/B2');
+  });
+
+  it('computes clean annual dividends preventing 365D calendar drift and CMB 2026 double-counting (Colab Cell 9/10)', () => {
+    // Ping An: 2025-10-24 (0.95), 2026-06-10 (1.75), 2026-09-10 (0.98)
+    // On 2026-10-20, naive 365D sum includes all 3 payouts (3.68!), while clean annual (2x/yr) returns exact 2.73
+    const paDivs: DividendRecord[] = [
+      { exDate: '2026-09-10', cashPerShare: 0.98 },
+      { exDate: '2026-06-10', cashPerShare: 1.75 },
+      { exDate: '2025-10-24', cashPerShare: 0.95 },
+    ];
+    expect(calcRollingTtmDividend('2026-10-20', paDivs)).toBeCloseTo(3.68, 2);
+    expect(calcCleanAnnualDividend('2026-10-20', paDivs, { code: '601318', divsPerYear: 2 })).toBeCloseTo(2.73, 2);
+
+    // CMB (600036) transition from 1x/year to 2x/year in 2026-01
+    const cmbDivs: DividendRecord[] = [
+      { exDate: '2026-07-10', cashPerShare: 1.003 },
+      { exDate: '2026-01-16', cashPerShare: 1.013 },
+      { exDate: '2025-07-11', cashPerShare: 2.0 },
+    ];
+    expect(calcCleanAnnualDividend('2025-12-31', cmbDivs, { code: '600036', divsPerYear: 2 })).toBeCloseTo(2.0, 3);
+    // During 2026-01-16 ~ 2026-07-09, returns 2.016 instead of 2.0 + 1.013 = 3.013
+    expect(calcCleanAnnualDividend('2026-04-01', cmbDivs, { code: '600036', divsPerYear: 2 })).toBeCloseTo(2.016, 3);
+    // From 2026-07-10 onward, sums latest 2 payouts (1.013 + 1.003 = 2.016)
+    expect(calcCleanAnnualDividend('2026-12-25', cmbDivs, { code: '600036', divsPerYear: 2 })).toBeCloseTo(2.016, 3);
+  });
+
+  it('enforces R4-Reserve rescue bullet reservation across shared cash pool before R4 golden-pit base buys', () => {
+    const prices = Array.from({ length: 130 }, () => 50);
+    const rawDaily = makeDailySeries(prices, '2026-08-01');
+    const divs: DividendRecord[] = [
+      { exDate: '2026-09-10', cashPerShare: 1.0 },
+      { exDate: '2026-06-10', cashPerShare: 1.75 },
+    ]; // clean annual = 2.75 -> DY = 5.5% (golden pit!)
+    const bars = enrichDailyBars(rawDaily, divs, undefined, [], [], { code: '601318', divsPerYear: 2 });
+    const last = bars[bars.length - 1];
+
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 50,
+      prevClose: 50,
+      open: 50,
+      high: 50.5,
+      low: 49.5,
+      volume: 100000,
+      amountWan: 50000,
+      change: 0,
+      changePct: 0,
+      turnoverRate: 0.4,
+      peTtm: 10,
+      pb: 0.9,
+      dyTtm: 5.5,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 55,
+      limitDown: 45,
+      volRatio: 1,
+      high52w: 56.57,
+      low52w: 45,
+      timestamp: `${last.time} 15:00:00`,
+      tradeDate: last.time,
+    };
+
+    const paInFlight: StockPosition = {
+      ...DEFAULT_PORTFOLIO.stocks[0],
+      baseShares: 1000, // 5万 << 40% target
+      unitShares: 500,
+      tShares: 1000,
+      tAvgCost: 52.5,
+      tier: 2, // In-flight L2 -> must reserve L3 (2 units) + L4 (3 units)!
+      lockedHigh: 56.57,
+      divsPerYear: 2,
+    };
+
+    const bundle: StockMarketBundle = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      quote,
+      dailyBars: rawDaily,
+      weeklyBars: [],
+      monthlyBars: [],
+      dividends: divs,
+      valuations: [],
+      bondYields: [],
+      fetchedAt: Date.now(),
+    };
+
+    // Reserve for tier=2 at anchor 56.57: L3=45.95*1000 + L4=39.98*1500 ≈ 105,918 RMB
+    const tightReserve = computePortfolioReserve([paInFlight], { '601318': bundle }, DEFAULT_STRATEGY_PARAMS, 110000);
+    expect(tightReserve.totalReservedCash).toBeGreaterThan(105000);
+    expect(tightReserve.totalReservedCash).toBeLessThan(107000);
+    expect(tightReserve.availableR4Cash).toBeLessThan(10000);
+    expect(tightReserve.details[0]?.labels).toBe('L3+L4');
+
+    // Tight cash (11万): surplus < 1万 -> R4-Reserve blocks base addition to protect L3+L4 rescue bullets!
+    const blockedPlan = computeLiveOrderPlan(
+      bars,
+      quote,
+      paInFlight,
+      DEFAULT_STRATEGY_PARAMS,
+      110000,
+      200000,
+      400000,
+      divs,
+      undefined,
+      tightReserve,
+    );
+    expect(blockedPlan.r4Zone).toBe('golden_pit');
+    expect(blockedPlan.r4Action.action).toBe('hold');
+    expect(blockedPlan.r4BlockedByReserve).toBe(true);
+    expect(blockedPlan.r4Summary).toContain('优先保留');
+
+    // Ample cash (18万): surplus ≈ 7.4万 -> safely buys base capped by availableR4Cash!
+    const ampleReserve = computePortfolioReserve([paInFlight], { '601318': bundle }, DEFAULT_STRATEGY_PARAMS, 180000);
+    const safePlan = computeLiveOrderPlan(
+      bars,
+      quote,
+      paInFlight,
+      DEFAULT_STRATEGY_PARAMS,
+      180000,
+      200000,
+      500000,
+      divs,
+      undefined,
+      ampleReserve,
+    );
+    expect(safePlan.r4Action.action).toBe('buy_base');
+    expect(safePlan.r4Action.diffValue).toBeCloseTo(ampleReserve.availableR4Cash, 0);
+    expect(safePlan.r4BlockedByReserve).toBe(false);
+
+    const report = buildMorningTextReport(
+      [
+        {
+          position: paInFlight,
+          quote,
+          dailyBars: bars,
+          weeklyBars: [],
+          monthlyBars: [],
+          dailyMarkers: [],
+          weeklyMarkers: [],
+          monthlyMarkers: [],
+          orderPlan: safePlan,
+          stats: { shallowTCount: 0, deepTCount: 0, r4RebalanceCount: 0, totalSignals: 0, lastSignal: null },
+          dividends: divs,
+          fetchedAt: Date.now(),
+        },
+      ],
+      180000,
+      200000,
+      ampleReserve,
+    );
+    expect(report).toContain('S5-Pro × R4-Reserve');
+    expect(report).toContain('在途救命子弹预留');
+    expect(report).toContain('L3+L4');
   });
 });

@@ -28,6 +28,7 @@ export const DEFAULT_PORTFOLIO: PortfolioConfig = {
       tier: 0,
       lockedHigh: null,
       expectedAnnualDiv: null,
+      divsPerYear: 2,
     },
     {
       code: '600036',
@@ -40,6 +41,7 @@ export const DEFAULT_PORTFOLIO: PortfolioConfig = {
       tier: 0,
       lockedHigh: null,
       expectedAnnualDiv: null,
+      divsPerYear: 2,
     },
   ],
 };
