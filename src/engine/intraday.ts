@@ -169,6 +169,68 @@ export function selectVisibleIntradayLevels(
   return { visibleLines, offscreenHints };
 }
 
+export interface IntradayOrderLineStatus {
+  buyText: string;
+  buyState: 'active' | 'offscreen' | 'none';
+  sellText: string;
+  sellState: 'active' | 'offscreen' | 'empty';
+}
+
+/**
+ * Builds concise buy-line and sell-line explanations for the intraday / 5D chart footer
+ * so users immediately understand why a sell line (or buy line) is absent or offscreen.
+ */
+export function buildIntradayOrderLineStatus(
+  orderPlan: LiveOrderPlan,
+  position: StockPosition,
+  levelVis: IntradayLevelVisibility,
+): IntradayOrderLineStatus {
+  const buyVisible = levelVis.visibleLines.some((l) => l.kind === 'buy');
+  const sellVisible = levelVis.visibleLines.some((l) => l.kind === 'sell');
+
+  let buyText = '';
+  let buyState: IntradayOrderLineStatus['buyState'] = 'none';
+  if (orderPlan.nextBuy) {
+    const b = orderPlan.nextBuy;
+    if (buyVisible) {
+      buyText = `买线 B-L${b.tier} ${b.price.toFixed(2)}（${b.shares}股）`;
+      buyState = 'active';
+    } else {
+      buyText = `待买 B-L${b.tier} ${b.price.toFixed(2)}（-${(b.distancePct * 100).toFixed(1)}%，超出分时可视区）`;
+      buyState = 'offscreen';
+    }
+  } else {
+    buyText = `无待买线（已达当前允许最高档位 L${orderPlan.maxTier}）`;
+    buyState = 'none';
+  }
+
+  let sellText = '';
+  let sellState: IntradayOrderLineStatus['sellState'] = 'empty';
+  if (orderPlan.nextSell) {
+    const s = orderPlan.nextSell;
+    const tpPct = (s.tpRate * 100).toFixed(0);
+    if (sellVisible) {
+      sellText = `卖线 S ${s.price.toFixed(2)}（T仓 +${tpPct}% · ${s.modeLabel}）`;
+      sellState = 'active';
+    } else {
+      sellText = `待卖 S ${s.price.toFixed(2)}（+${(s.distancePct * 100).toFixed(1)}%，超出分时可视区）`;
+      sellState = 'offscreen';
+    }
+  } else {
+    const baseNote =
+      orderPlan.r4Action.action === 'sell_base' && !orderPlan.r4Action.withinBuffer
+        ? '；当前 R4 过热，可在右侧查看减底仓建议'
+        : '；买入 B-L1 成交后自动生成 +4% 止盈 S 线';
+    sellText =
+      position.tShares <= 0
+        ? `无卖出线：当前机动 T 仓为空（底仓锁仓吃息${baseNote}）`
+        : '无卖出线：请补充 T 仓成本均价以生成止盈 S 线';
+    sellState = 'empty';
+  }
+
+  return { buyText, buyState, sellText, sellState };
+}
+
 /**
  * Evaluates all held stocks on each live quote refresh to emit deduplicated Buy/Sell crossing alerts.
  */

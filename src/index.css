@@ -1402,6 +1402,51 @@ body {
   color: var(--text-secondary);
 }
 
+.intraday-line-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+
+.intraday-status-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.intraday-status-pill.buy {
+  background: var(--buy-bg);
+  border-color: var(--buy-border);
+  color: var(--buy-color);
+  font-weight: 500;
+}
+
+.intraday-status-pill.sell {
+  background: var(--sell-bg);
+  border-color: var(--sell-border);
+  color: var(--sell-color);
+  font-weight: 500;
+}
+
+.intraday-status-pill.sell-empty {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.intraday-status-pill.muted {
+  color: var(--text-muted);
+}
+
 .live-alert-banner {
   max-width: 1620px;
   width: calc(100% - 36px);

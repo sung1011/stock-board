@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.8',
+    date: '2026-12-27',
+    summary: '分时与 5 日图底栏新增买卖线状态说明，T 仓空仓时明确提示无卖出线原因及生成条件。',
+  },
+  {
     version: 'v1.7',
     date: '2026-12-27',
     summary: '精简顶部工具栏，移除重复的加股/减股按钮，统一收口在左侧持仓看板操作。',

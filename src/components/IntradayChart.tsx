@@ -13,7 +13,11 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { BellRing, RefreshCw } from 'lucide-react';
-import { detectIntradayCrossings, selectVisibleIntradayLevels } from '../engine/intraday';
+import {
+  buildIntradayOrderLineStatus,
+  detectIntradayCrossings,
+  selectVisibleIntradayLevels,
+} from '../engine/intraday';
 import type {
   IntradayBundle,
   IntradayCrossing,
@@ -86,6 +90,11 @@ export function IntradayChart({
   const levelVis = useMemo(
     () => selectVisibleIntradayLevels(points, basePrevClose, analysis.orderPlan, analysis.position),
     [points, basePrevClose, analysis.orderPlan, analysis.position],
+  );
+
+  const lineStatus = useMemo(
+    () => buildIntradayOrderLineStatus(analysis.orderPlan, analysis.position, levelVis),
+    [analysis.orderPlan, analysis.position, levelVis],
   );
 
   const latestPoint = points.length > 0 ? points[points.length - 1] : null;
@@ -472,7 +481,7 @@ export function IntradayChart({
         )}
       </div>
 
-      {/* Intraday B/S Crossing & Offscreen Target Summary Footer */}
+      {/* Intraday B/S Crossing & Explicit Buy/Sell Line Status Footer */}
       <div className="subchart-footer">
         <div className="subchart-meta mono">
           <span>
@@ -480,9 +489,29 @@ export function IntradayChart({
               ? `${mode === 'intraday' ? '今日' : '近5日'}共触发 ${crossings.length} 次 B/S 穿线（最近：${crossings[crossings.length - 1].date.slice(5)} ${crossings[crossings.length - 1].hhmm} ${crossings[crossings.length - 1].label} @ ${crossings[crossings.length - 1].price.toFixed(2)}）`
               : `${mode === 'intraday' ? '今日' : '近5日'}分时暂未穿过当前活跃 B/S 挂单线`}
           </span>
-          {levelVis.offscreenHints.length > 0 && (
-            <span style={{ color: 'var(--text-muted)' }}>{levelVis.offscreenHints.join(' · ')}</span>
-          )}
+        </div>
+
+        <div id="intraday-line-status-bar" className="intraday-line-status-row">
+          <span
+            id="intraday-buy-status"
+            className={`intraday-status-pill mono ${
+              lineStatus.buyState === 'active' ? 'buy' : 'muted'
+            }`}
+          >
+            {lineStatus.buyText}
+          </span>
+          <span
+            id="intraday-sell-status"
+            className={`intraday-status-pill mono ${
+              lineStatus.sellState === 'active'
+                ? 'sell'
+                : lineStatus.sellState === 'empty'
+                  ? 'sell-empty'
+                  : 'muted'
+            }`}
+          >
+            {lineStatus.sellText}
+          </span>
         </div>
       </div>
     </div>

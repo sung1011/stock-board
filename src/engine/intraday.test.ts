@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
 import { parseTencentMinuteDay } from '../services/marketData';
 import {
+  buildIntradayOrderLineStatus,
   detectIntradayCrossings,
   evaluateLiveCrossingAlerts,
   selectVisibleIntradayLevels,
@@ -153,5 +154,33 @@ describe('Intraday Minute Parsing, B/S Crossing Detection & Live Alerts', () => 
     seen.add(first[0].id);
     const second = evaluateLiveCrossingAlerts([mockAnalysis], { '601318': 54.2 }, seen, '10:15:30');
     expect(second).toHaveLength(0);
+  });
+
+  it('explains why sell line is absent when T-shares are empty and displays S target once T-shares are held', () => {
+    const divs: DividendRecord[] = [{ exDate: '2026-06-10', cashPerShare: 2.7 }];
+    const bars = enrichDailyBars(makeDaily(54.5), divs);
+    const quote = makeQuote('601318', 54.93, 54.3);
+    const pts = parseTencentMinuteDay('20261225', ['0930 54.38 1000 5438000', '1500 54.93 2000 10948000'], 54.3);
+
+    // Case 1: Empty T-shares -> clear explanation for absent sell line
+    const emptyPos = { ...DEFAULT_PORTFOLIO.stocks[0], tShares: 0, tAvgCost: 0, tier: 0 as const, lockedHigh: 56.57 };
+    const emptyPlan = computeLiveOrderPlan(bars, quote, emptyPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
+    const emptyVis = selectVisibleIntradayLevels(pts, 54.3, emptyPlan, emptyPos);
+    const emptyStatus = buildIntradayOrderLineStatus(emptyPlan, emptyPos, emptyVis);
+
+    expect(emptyStatus.buyState).toBe('active');
+    expect(emptyStatus.buyText).toContain('B-L1');
+    expect(emptyStatus.sellState).toBe('empty');
+    expect(emptyStatus.sellText).toContain('无卖出线');
+    expect(emptyStatus.sellText).toContain('机动 T 仓为空');
+
+    // Case 2: Holding L1 T-shares -> active S sell line shown
+    const heldPos = { ...DEFAULT_PORTFOLIO.stocks[0], tShares: 500, tAvgCost: 53.0, tier: 1 as const, lockedHigh: 56.57 };
+    const heldPlan = computeLiveOrderPlan(bars, quote, heldPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
+    const heldVis = selectVisibleIntradayLevels(pts, 54.3, heldPlan, heldPos);
+    const heldStatus = buildIntradayOrderLineStatus(heldPlan, heldPos, heldVis);
+
+    expect(heldStatus.sellState).toBe('active');
+    expect(heldStatus.sellText).toContain('卖线 S 55.12');
   });
 });
