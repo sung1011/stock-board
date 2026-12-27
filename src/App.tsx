@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Bell,
   BellRing,
   BookOpen,
@@ -48,6 +49,7 @@ import {
   PortfolioSettingsModal,
   StrategySpecModal,
 } from './components/Modals';
+import { SectorBoard } from './components/SectorBoard';
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
 import type {
@@ -81,7 +83,8 @@ export function App() {
   const [selectedCode, setSelectedCode] = useState<string>(() => loadPortfolioConfig().stocks[0]?.code ?? '601318');
   const [timeframe, setTimeframe] = useState<Timeframe>('daily');
   const [priceMode, setPriceMode] = useState<PriceMode>('qfq');
-  const [viewMode, setViewMode] = useState<'single' | 'grid'>('single');
+  const [viewMode, setViewMode] = useState<'single' | 'grid' | 'sectors'>('single');
+  const [sectorRefreshSignal, setSectorRefreshSignal] = useState(0);
   const [autoPoll, setAutoPoll] = useState(true);
 
   const [bundles, setBundles] = useState<Record<string, StockMarketBundle>>({});
@@ -606,6 +609,16 @@ export function App() {
                 <LayoutGrid size={13} />
                 多股同屏
               </button>
+              <button
+                id="btn-view-sectors"
+                type="button"
+                className={`seg-btn ${viewMode === 'sectors' ? 'active' : ''}`}
+                onClick={() => setViewMode('sectors')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <BarChart3 size={13} />
+                板块日内
+              </button>
             </div>
 
             <button
@@ -676,7 +689,12 @@ export function App() {
               id="btn-refresh"
               type="button"
               className="btn btn-icon"
-              onClick={() => void refreshLiveQuotes()}
+              onClick={() => {
+                void refreshLiveQuotes();
+                if (viewMode === 'sectors') {
+                  setSectorRefreshSignal((s) => s + 1);
+                }
+              }}
               title={autoPoll ? '立即刷新行情（自动轮询已开）' : '立即刷新行情'}
               aria-label="刷新行情"
             >
@@ -757,7 +775,19 @@ export function App() {
       )}
 
       {/* Main Content */}
-      {loadingInitial && orderedAnalyses.length === 0 ? (
+      {viewMode === 'sectors' ? (
+        <SectorBoard
+          holdings={config.stocks}
+          theme={theme}
+          autoPoll={autoPoll}
+          isTrading={sessionInfo.isTrading}
+          refreshSignal={sectorRefreshSignal}
+          onJumpHolding={(code) => {
+            setSelectedCode(code);
+            setViewMode('single');
+          }}
+        />
+      ) : loadingInitial && orderedAnalyses.length === 0 ? (
         <main className="empty-state">
           <RefreshCw size={24} className="spin" />
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>正在拉取 A 股实时行情、历史 K 线与分红数据...</div>
