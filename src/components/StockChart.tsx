@@ -9,6 +9,10 @@ import {
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type LogicalRange,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
@@ -93,6 +97,49 @@ export function StockChart({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const hoveredRef = useRef<HoveredInfo | null>(null);
+  const handlesRef = useRef<{
+    candle: ISeriesApi<'Candlestick'> | null;
+    ma1: ISeriesApi<'Line'> | null;
+    ma2: ISeriesApi<'Line'> | null;
+    ma3: ISeriesApi<'Line'> | null;
+    markersPlugin: ISeriesMarkersPluginApi<Time> | null;
+    vol: ISeriesApi<'Histogram'> | null;
+    volMa: ISeriesApi<'Line'> | null;
+    subPrimary: ISeriesApi<'Line'> | ISeriesApi<'Histogram'> | null;
+    subSecondary: ISeriesApi<'Line'> | null;
+    subTertiary: ISeriesApi<'Line'> | null;
+    subKind: SubChartTab | null;
+  }>({
+    candle: null,
+    ma1: null,
+    ma2: null,
+    ma3: null,
+    markersPlugin: null,
+    vol: null,
+    volMa: null,
+    subPrimary: null,
+    subSecondary: null,
+    subTertiary: null,
+    subKind: null,
+  });
+  const orderLinesRef = useRef<IPriceLine[]>([]);
+  const subPriceLinesRef = useRef<IPriceLine[]>([]);
+  const barByTimeRef = useRef<Map<string, UnifiedBar>>(new Map());
+  const markersByDateRef = useRef<Map<string, SignalMarker[]>>(new Map());
+  const stockMetaRef = useRef<{ code: string; timeframe: Timeframe }>({
+    code: analysis.position.code,
+    timeframe,
+  });
+  const savedRangeRef = useRef<{ key: string; range: LogicalRange } | null>(null);
+  const lastDataMetaRef = useRef<{
+    chart: IChartApi | null;
+    key: string;
+    len: number;
+    firstTime: string;
+    lastTime: string;
+  }>({ chart: null, key: '', len: 0, firstTime: '', lastTime: '' });
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const wasDraggedRef = useRef(false);
 
   const [showMA, setShowMA] = useState(true);
   const [showOrderLines, setShowOrderLines] = useState(true);
@@ -100,6 +147,7 @@ export function StockChart({
   const [subTab, setSubTab] = useState<SubChartTab>('dy');
   const [subCollapsed, setSubCollapsed] = useState(false);
   const [rangePreset, setRangePreset] = useState<RangePreset>('6M');
+  const [presetSeq, setPresetSeq] = useState(0);
   const [hovered, setHovered] = useState<HoveredInfo | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     stockCode: string;
@@ -251,18 +299,18 @@ export function StockChart({
   }, [seriesBars, markersByDate]);
 
   const showPane2 = !subCollapsed && hasSubData;
+  const hasSeriesBars = seriesBars.length > 0;
 
+  // Effect 1: Structural chart lifecycle (only rebuilds when layout/theme/subTab/timeframe changes, never on live quote poll or position edit)
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || seriesBars.length === 0) return;
+    if (!el || !hasSeriesBars) return;
 
     const isDark = theme === 'dark';
     const upColor = isDark ? '#f25c54' : '#d63638';
     const downColor = isDark ? '#34b37a' : '#15803d';
-    const buyColor = isDark ? '#f87171' : '#c81e1e';
     const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
     const r4BuyColor = isDark ? '#2dd4bf' : '#0f766e';
-    const r4SellColor = isDark ? '#fbbf24' : '#b45309';
     const gridColor = isDark ? '#1f2631' : '#eef1f5';
     const borderColor = isDark ? '#2b3442' : '#dde3ea';
     const textColor = isDark ? '#9aa6b8' : '#475569';
@@ -307,7 +355,7 @@ export function StockChart({
     });
     chartRef.current = chart;
 
-    // Pane 0: Candlestick
+    // Pane 0: Candlestick + 3 MA lines + Markers plugin
     const candleSeries = chart.addSeries(
       CandlestickSeries,
       {
@@ -323,170 +371,40 @@ export function StockChart({
       0,
     );
 
-    candleSeries.setData(
-      seriesBars.map((b) => ({
-        time: b.time as Time,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-      })),
+    const ma1 = chart.addSeries(
+      LineSeries,
+      {
+        color: '#d97706',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      },
+      0,
     );
-
-    // Moving Averages on Pane 0
-    if (showMA) {
-      const maConfigs = [
-        { key: 'ma1' as const, color: '#d97706', width: 1 as const },
-        { key: 'ma2' as const, color: '#2563eb', width: (analysis.orderPlan.isBearMa60 ? 2 : 1) as 1 | 2 },
-        { key: 'ma3' as const, color: mutedLine, width: 1 as const },
-      ];
-      for (const cfg of maConfigs) {
-        const line = chart.addSeries(
-          LineSeries,
-          {
-            color: cfg.color,
-            lineWidth: cfg.width,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            crosshairMarkerVisible: false,
-          },
-          0,
-        );
-        const pts = seriesBars
-          .filter((b) => b[cfg.key] !== null)
-          .map((b) => ({ time: b.time as Time, value: b[cfg.key] as number }));
-        line.setData(pts);
-      }
-    }
-
-    // Historical B/S Signal Markers
-    if (showSignals && activeMarkers.length > 0) {
-      const sorted = [...activeMarkers].sort((a, b) => a.time.localeCompare(b.time));
-      const lcMarkers: SeriesMarker<Time>[] = sorted.map((m) => {
-        if (m.kind === 'B_S5') {
-          return {
-            time: m.time as Time,
-            position: 'belowBar',
-            shape: 'arrowUp',
-            color: buyColor,
-            text: m.shortLabel,
-            size: 1.15,
-          };
-        }
-        if (m.kind === 'S_S5') {
-          return {
-            time: m.time as Time,
-            position: 'aboveBar',
-            shape: 'arrowDown',
-            color: sellColor,
-            text: m.shortLabel,
-            size: 1.15,
-          };
-        }
-        if (m.kind === 'B_R4') {
-          return {
-            time: m.time as Time,
-            position: 'belowBar',
-            shape: 'circle',
-            color: r4BuyColor,
-            text: m.shortLabel,
-            size: 1.1,
-          };
-        }
-        return {
-          time: m.time as Time,
-          position: 'aboveBar',
-          shape: 'square',
-          color: r4SellColor,
-          text: m.shortLabel,
-          size: 1.1,
-        };
-      });
-      createSeriesMarkers(candleSeries, lcMarkers);
-    }
-
-    // Live S5-Pro Horizontal Order Lines (L1~L4, T-Cost, Take-Profit S)
-    if (showOrderLines) {
-      const plan = analysis.orderPlan;
-      const pos = analysis.position;
-
-      plan.levels.forEach((lv, idx) => {
-        const tierNum = idx + 1;
-        const isNext = pos.tier === idx && tierNum <= plan.maxTier;
-        const isBlocked = tierNum > plan.maxTier;
-        const isFilled = idx < pos.tier;
-        if (isFilled) return;
-
-        candleSeries.createPriceLine({
-          price: lv,
-          color: isBlocked
-            ? isDark
-              ? '#475569'
-              : '#94a3b8'
-            : isNext
-              ? buyColor
-              : isDark
-                ? 'rgba(248, 113, 113, 0.55)'
-                : 'rgba(200, 30, 30, 0.45)',
-          lineWidth: isNext ? 2 : 1,
-          lineStyle: isNext ? LineStyle.Dashed : LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: isBlocked ? `L${tierNum} (DY<4%禁)` : isNext ? `▶ B-L${tierNum}` : `L${tierNum}`,
-        });
-      });
-
-      if (pos.tShares > 0 && pos.tAvgCost > 0) {
-        candleSeries.createPriceLine({
-          price: pos.tAvgCost,
-          color: isDark ? '#cbd5e1' : '#334155',
-          lineWidth: 1,
-          lineStyle: LineStyle.SparseDotted,
-          axisLabelVisible: true,
-          title: 'T仓均价',
-        });
-      }
-
-      if (plan.nextSell) {
-        candleSeries.createPriceLine({
-          price: plan.nextSell.price,
-          color: sellColor,
-          lineWidth: 2,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `▶ S止盈 (+${(plan.nextSell.tpRate * 100).toFixed(0)}%)`,
-        });
-      } else if (plan.previewSellPrice !== null) {
-        const tpPct = (plan.previewSellTpRate * 100).toFixed(0);
-        candleSeries.createPriceLine({
-          price: plan.previewSellPrice,
-          color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
-          axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
-          axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: `预S (L1+${tpPct}%)`,
-        });
-      }
-
-      if (plan.r4SellPrice !== null) {
-        const isOverheated = plan.r4Zone === 'overheated';
-        candleSeries.createPriceLine({
-          price: plan.r4SellPrice,
-          color: isOverheated
-            ? r4SellColor
-            : isDark
-              ? 'rgba(251, 191, 36, 0.62)'
-              : 'rgba(180, 83, 9, 0.52)',
-          axisLabelColor: isOverheated ? r4SellColor : isDark ? '#451a03' : '#fef3c7',
-          axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
-          lineWidth: isOverheated ? 2 : 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: isOverheated ? '▶ S·R4 减底仓' : 'S·R4 (DY<3.2%)',
-        });
-      }
-    }
+    const ma2 = chart.addSeries(
+      LineSeries,
+      {
+        color: '#2563eb',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      },
+      0,
+    );
+    const ma3 = chart.addSeries(
+      LineSeries,
+      {
+        color: mutedLine,
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      },
+      0,
+    );
+    const markersPlugin = createSeriesMarkers(candleSeries, []);
 
     // Pane 1: Volume Histogram + 5-bar Volume MA
     const volFormatter = (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : `${Math.round(v)}`);
@@ -499,21 +417,6 @@ export function StockChart({
       },
       1,
     );
-    volSeries.setData(
-      seriesBars.map((b) => ({
-        time: b.time as Time,
-        value: b.volume,
-        color:
-          b.close >= b.open
-            ? isDark
-              ? 'rgba(242, 92, 84, 0.55)'
-              : 'rgba(214, 54, 56, 0.50)'
-            : isDark
-              ? 'rgba(52, 179, 122, 0.55)'
-              : 'rgba(21, 128, 61, 0.50)',
-      })),
-    );
-
     const volMaLine = chart.addSeries(
       LineSeries,
       {
@@ -526,16 +429,15 @@ export function StockChart({
       },
       1,
     );
-    volMaLine.setData(
-      seriesBars
-        .filter((b) => b.volMa5 !== null)
-        .map((b) => ({ time: b.time as Time, value: b.volMa5 as number })),
-    );
 
     // Pane 2: Switchable Dividend / Valuation / Technical Sub-Chart
+    let subPrimary: ISeriesApi<'Line'> | ISeriesApi<'Histogram'> | null = null;
+    let subSecondary: ISeriesApi<'Line'> | null = null;
+    let subTertiary: ISeriesApi<'Line'> | null = null;
+
     if (showPane2) {
       if (subTab === 'dy') {
-        const dySeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           LineSeries,
           {
             color: r4BuyColor,
@@ -546,37 +448,8 @@ export function StockChart({
           },
           2,
         );
-        dySeries.setData(
-          seriesBars
-            .filter((b) => b.dy !== null)
-            .map((b) => ({ time: b.time as Time, value: b.dy as number })),
-        );
-        dySeries.createPriceLine({
-          price: 5.0,
-          color: r4BuyColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: 'R4 加底仓 5.0%',
-        });
-        dySeries.createPriceLine({
-          price: 4.0,
-          color: mutedLine,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: 'L3/L4 门控 4.0%',
-        });
-        dySeries.createPriceLine({
-          price: 3.2,
-          color: r4SellColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: 'R4 减底仓 3.2%',
-        });
       } else if (subTab === 'pb') {
-        const pbSeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           LineSeries,
           {
             color: sellColor,
@@ -587,58 +460,8 @@ export function StockChart({
           },
           2,
         );
-        pbSeries.setData(
-          seriesBars
-            .filter((b) => b.pb !== null)
-            .map((b) => ({ time: b.time as Time, value: b.pb as number })),
-        );
-        if (quantiles.pb20 !== null) {
-          pbSeries.createPriceLine({
-            price: quantiles.pb20,
-            color: r4BuyColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: `20%低估 ${quantiles.pb20.toFixed(2)}`,
-          });
-        }
-        if (quantiles.pb50 !== null) {
-          pbSeries.createPriceLine({
-            price: quantiles.pb50,
-            color: mutedLine,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: false,
-            title: `中位 ${quantiles.pb50.toFixed(2)}`,
-          });
-        }
-        if (quantiles.pb80 !== null) {
-          pbSeries.createPriceLine({
-            price: quantiles.pb80,
-            color: r4SellColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: `80%偏贵 ${quantiles.pb80.toFixed(2)}`,
-          });
-        }
-        if (
-          quantiles.pbMin !== null &&
-          quantiles.pbMax !== null &&
-          quantiles.pbMin < 1.0 &&
-          quantiles.pbMax > 1.0
-        ) {
-          pbSeries.createPriceLine({
-            price: 1.0,
-            color: buyColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.SparseDotted,
-            axisLabelVisible: false,
-            title: 'PB=1.0 破净线',
-          });
-        }
       } else if (subTab === 'spread') {
-        const spreadSeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           LineSeries,
           {
             color: r4BuyColor,
@@ -652,12 +475,7 @@ export function StockChart({
           },
           2,
         );
-        spreadSeries.setData(
-          seriesBars
-            .filter((b) => b.dividendSpread !== null)
-            .map((b) => ({ time: b.time as Time, value: b.dividendSpread as number })),
-        );
-        const bondSeries = chart.addSeries(
+        subSecondary = chart.addSeries(
           LineSeries,
           {
             color: mutedLine,
@@ -670,29 +488,8 @@ export function StockChart({
           },
           2,
         );
-        bondSeries.setData(
-          seriesBars
-            .filter((b) => b.bondYield10y !== null)
-            .map((b) => ({ time: b.time as Time, value: b.bondYield10y as number })),
-        );
-        spreadSeries.createPriceLine({
-          price: 3.0,
-          color: r4BuyColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: '+3.0% 黄金性价比',
-        });
-        spreadSeries.createPriceLine({
-          price: 2.0,
-          color: r4SellColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: '+2.0% 红利基准线',
-        });
       } else if (subTab === 'val_temp') {
-        const tempSeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           LineSeries,
           {
             color: '#d97706',
@@ -703,37 +500,8 @@ export function StockChart({
           },
           2,
         );
-        tempSeries.setData(
-          seriesBars
-            .filter((b) => b.valTemp !== null)
-            .map((b) => ({ time: b.time as Time, value: b.valTemp as number })),
-        );
-        tempSeries.createPriceLine({
-          price: 25,
-          color: r4BuyColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: '25° 低估便宜区',
-        });
-        tempSeries.createPriceLine({
-          price: 50,
-          color: mutedLine,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: '50° 中枢',
-        });
-        tempSeries.createPriceLine({
-          price: 75,
-          color: r4SellColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: '75° 偏贵警惕区',
-        });
       } else if (subTab === 'pe') {
-        const peSeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           LineSeries,
           {
             color: sellColor,
@@ -744,43 +512,8 @@ export function StockChart({
           },
           2,
         );
-        peSeries.setData(
-          seriesBars
-            .filter((b) => b.peTtm !== null)
-            .map((b) => ({ time: b.time as Time, value: b.peTtm as number })),
-        );
-        if (quantiles.pe20 !== null) {
-          peSeries.createPriceLine({
-            price: quantiles.pe20,
-            color: r4BuyColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: `20%低估 ${quantiles.pe20.toFixed(1)}`,
-          });
-        }
-        if (quantiles.pe50 !== null) {
-          peSeries.createPriceLine({
-            price: quantiles.pe50,
-            color: mutedLine,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: false,
-            title: `中位 ${quantiles.pe50.toFixed(1)}`,
-          });
-        }
-        if (quantiles.pe80 !== null) {
-          peSeries.createPriceLine({
-            price: quantiles.pe80,
-            color: r4SellColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: `80%偏贵 ${quantiles.pe80.toFixed(1)}`,
-          });
-        }
       } else if (subTab === 'macd') {
-        const histSeries = chart.addSeries(
+        subPrimary = chart.addSeries(
           HistogramSeries,
           {
             priceLineVisible: false,
@@ -789,23 +522,7 @@ export function StockChart({
           },
           2,
         );
-        histSeries.setData(
-          seriesBars
-            .filter((b) => b.macdHist !== null)
-            .map((b) => ({
-              time: b.time as Time,
-              value: b.macdHist as number,
-              color:
-                (b.macdHist as number) >= 0
-                  ? isDark
-                    ? 'rgba(242, 92, 84, 0.72)'
-                    : 'rgba(214, 54, 56, 0.65)'
-                  : isDark
-                    ? 'rgba(52, 179, 122, 0.72)'
-                    : 'rgba(21, 128, 61, 0.65)',
-            })),
-        );
-        const difSeries = chart.addSeries(
+        subSecondary = chart.addSeries(
           LineSeries,
           {
             color: '#d97706',
@@ -816,12 +533,7 @@ export function StockChart({
           },
           2,
         );
-        difSeries.setData(
-          seriesBars
-            .filter((b) => b.macdDif !== null)
-            .map((b) => ({ time: b.time as Time, value: b.macdDif as number })),
-        );
-        const deaSeries = chart.addSeries(
+        subTertiary = chart.addSeries(
           LineSeries,
           {
             color: sellColor,
@@ -831,11 +543,6 @@ export function StockChart({
             priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(2) },
           },
           2,
-        );
-        deaSeries.setData(
-          seriesBars
-            .filter((b) => b.macdDea !== null)
-            .map((b) => ({ time: b.time as Time, value: b.macdDea as number })),
         );
       }
 
@@ -849,47 +556,51 @@ export function StockChart({
       if (panes[1]) panes[1].setStretchFactor(0.25);
     }
 
-    // Apply visible range preset
-    const total = seriesBars.length;
-    const countMap: Record<RangePreset, number> =
-      timeframe === 'daily'
-        ? { '3M': 66, '6M': 132, '1Y': 250, '3Y': total, '5Y': total, ALL: total }
-        : timeframe === 'weekly'
-          ? { '3M': 26, '6M': 52, '1Y': 104, '3Y': 156, '5Y': 260, ALL: total }
-          : { '3M': 60, '6M': 60, '1Y': 12, '3Y': 36, '5Y': 60, ALL: total };
-    const showBars = Math.min(total, countMap[rangePreset]);
-    chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, total - showBars),
-      to: total + 6,
-    });
+    handlesRef.current = {
+      candle: candleSeries,
+      ma1,
+      ma2,
+      ma3,
+      markersPlugin,
+      vol: volSeries,
+      volMa: volMaLine,
+      subPrimary,
+      subSecondary,
+      subTertiary,
+      subKind: showPane2 ? subTab : null,
+    };
+    orderLinesRef.current = [];
+    subPriceLinesRef.current = [];
 
-    // Crosshair hover legend updates
-    const barByTime = new Map(seriesBars.map((b) => [b.time, b]));
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
         setHovered(null);
         return;
       }
       const tStr = String(param.time);
-      const b = barByTime.get(tStr);
+      const b = barByTimeRef.current.get(tStr);
       if (!b) {
         setHovered(null);
         return;
       }
       setHovered({
         ...b,
-        markers: markersByDate.get(b.time) ?? [],
+        markers: markersByDateRef.current.get(b.time) ?? [],
       });
     });
 
-    // Bar click -> pop up right-click-style context menu with extensible options (e.g. 回测买点)
+    // Bar click -> pop up context menu (suppressed after touch/mouse drags to avoid mobile swipe misfires)
     chart.subscribeClick((param) => {
+      if (wasDraggedRef.current) {
+        wasDraggedRef.current = false;
+        return;
+      }
       if (!param.time || !param.point) {
         setContextMenu(null);
         return;
       }
       const tStr = String(param.time);
-      const b = barByTime.get(tStr);
+      const b = barByTimeRef.current.get(tStr);
       if (!b) {
         setContextMenu(null);
         return;
@@ -899,13 +610,13 @@ export function StockChart({
       const x = Math.max(8, Math.min(param.point.x + 10, el.clientWidth - menuW - 8));
       const y = Math.max(8, Math.min(param.point.y + 10, el.clientHeight - menuH - 8));
       setContextMenu({
-        stockCode: analysis.position.code,
-        timeframe,
+        stockCode: stockMetaRef.current.code,
+        timeframe: stockMetaRef.current.timeframe,
         x,
         y,
         bar: {
           ...b,
-          markers: markersByDate.get(b.time) ?? [],
+          markers: markersByDateRef.current.get(b.time) ?? [],
         },
       });
     });
@@ -921,26 +632,633 @@ export function StockChart({
     ro.observe(el);
 
     return () => {
+      const currentRange = chart.timeScale().getVisibleLogicalRange();
+      if (currentRange) {
+        savedRangeRef.current = {
+          key: `${stockMetaRef.current.code}|${stockMetaRef.current.timeframe}`,
+          range: currentRange,
+        };
+      }
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
+      handlesRef.current = {
+        candle: null,
+        ma1: null,
+        ma2: null,
+        ma3: null,
+        markersPlugin: null,
+        vol: null,
+        volMa: null,
+        subPrimary: null,
+        subSecondary: null,
+        subTertiary: null,
+        subKind: null,
+      };
+      orderLinesRef.current = [];
+      subPriceLinesRef.current = [];
     };
+  }, [theme, showPane2, subTab, timeframe, hasSeriesBars]);
+
+  // Effect 2: Incremental K-line, Volume, MA, Markers, and Sub-Chart Data Sync (preserves zoom/pan!)
+  useEffect(() => {
+    const chart = chartRef.current;
+    const h = handlesRef.current;
+    if (!chart || !h.candle || !h.ma1 || !h.ma2 || !h.ma3 || !h.vol || !h.volMa || seriesBars.length === 0) {
+      return;
+    }
+
+    const isDark = theme === 'dark';
+    const buyColor = isDark ? '#f87171' : '#c81e1e';
+    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
+    const r4BuyColor = isDark ? '#2dd4bf' : '#0f766e';
+    const r4SellColor = isDark ? '#fbbf24' : '#b45309';
+    const mutedLine = isDark ? '#94a3b8' : '#64748b';
+
+    barByTimeRef.current = new Map(seriesBars.map((b) => [b.time, b]));
+    markersByDateRef.current = markersByDate;
+    stockMetaRef.current = { code: analysis.position.code, timeframe };
+
+    h.ma1.applyOptions({ visible: showMA });
+    h.ma2.applyOptions({ visible: showMA, lineWidth: analysis.orderPlan.isBearMa60 ? 2 : 1 });
+    h.ma3.applyOptions({ visible: showMA });
+
+    const viewportKey = `${analysis.position.code}|${timeframe}`;
+    const dataKey = `${viewportKey}|${priceMode}`;
+    const firstTime = seriesBars[0].time;
+    const lastBar = seriesBars[seriesBars.length - 1];
+    const prevMeta = lastDataMetaRef.current;
+    const canIncrementalUpdate =
+      prevMeta.chart === chart &&
+      prevMeta.key === dataKey &&
+      prevMeta.firstTime === firstTime &&
+      seriesBars.length >= prevMeta.len &&
+      seriesBars.length - prevMeta.len <= 2 &&
+      lastBar.time >= prevMeta.lastTime;
+
+    const volColor = (b: UnifiedBar) =>
+      b.close >= b.open
+        ? isDark
+          ? 'rgba(242, 92, 84, 0.55)'
+          : 'rgba(214, 54, 56, 0.50)'
+        : isDark
+          ? 'rgba(52, 179, 122, 0.55)'
+          : 'rgba(21, 128, 61, 0.50)';
+
+    const macdHistColor = (v: number) =>
+      v >= 0
+        ? isDark
+          ? 'rgba(242, 92, 84, 0.72)'
+          : 'rgba(214, 54, 56, 0.65)'
+        : isDark
+          ? 'rgba(52, 179, 122, 0.72)'
+          : 'rgba(21, 128, 61, 0.65)';
+
+    if (canIncrementalUpdate && prevMeta.len > 0) {
+      // Fast live-quote incremental update: zero chart flicker, zero viewport jump!
+      const startIdx = Math.max(0, prevMeta.len - 1);
+      for (let i = startIdx; i < seriesBars.length; i++) {
+        const b = seriesBars[i];
+        const t = b.time as Time;
+        h.candle.update({ time: t, open: b.open, high: b.high, low: b.low, close: b.close });
+        if (b.ma1 !== null) h.ma1.update({ time: t, value: b.ma1 });
+        if (b.ma2 !== null) h.ma2.update({ time: t, value: b.ma2 });
+        if (b.ma3 !== null) h.ma3.update({ time: t, value: b.ma3 });
+        h.vol.update({ time: t, value: b.volume, color: volColor(b) });
+        if (b.volMa5 !== null) h.volMa.update({ time: t, value: b.volMa5 });
+
+        if (h.subPrimary && h.subKind) {
+          if (h.subKind === 'dy' && b.dy !== null) {
+            (h.subPrimary as ISeriesApi<'Line'>).update({ time: t, value: b.dy });
+          } else if (h.subKind === 'pb' && b.pb !== null) {
+            (h.subPrimary as ISeriesApi<'Line'>).update({ time: t, value: b.pb });
+          } else if (h.subKind === 'spread') {
+            if (b.dividendSpread !== null) {
+              (h.subPrimary as ISeriesApi<'Line'>).update({ time: t, value: b.dividendSpread });
+            }
+            if (h.subSecondary && b.bondYield10y !== null) {
+              h.subSecondary.update({ time: t, value: b.bondYield10y });
+            }
+          } else if (h.subKind === 'val_temp' && b.valTemp !== null) {
+            (h.subPrimary as ISeriesApi<'Line'>).update({ time: t, value: b.valTemp });
+          } else if (h.subKind === 'pe' && b.peTtm !== null) {
+            (h.subPrimary as ISeriesApi<'Line'>).update({ time: t, value: b.peTtm });
+          } else if (h.subKind === 'macd') {
+            if (b.macdHist !== null) {
+              (h.subPrimary as ISeriesApi<'Histogram'>).update({
+                time: t,
+                value: b.macdHist,
+                color: macdHistColor(b.macdHist),
+              });
+            }
+            if (h.subSecondary && b.macdDif !== null) {
+              h.subSecondary.update({ time: t, value: b.macdDif });
+            }
+            if (h.subTertiary && b.macdDea !== null) {
+              h.subTertiary.update({ time: t, value: b.macdDea });
+            }
+          }
+        }
+      }
+    } else {
+      // Full series population (initial load, stock/timeframe/priceMode change, or structural rebuild)
+      const prevSameViewport =
+        prevMeta.chart === chart && prevMeta.key.startsWith(`${viewportKey}|`)
+          ? chart.timeScale().getVisibleLogicalRange()
+          : null;
+
+      h.candle.setData(
+        seriesBars.map((b) => ({
+          time: b.time as Time,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+        })),
+      );
+      h.ma1.setData(
+        seriesBars
+          .filter((b) => b.ma1 !== null)
+          .map((b) => ({ time: b.time as Time, value: b.ma1 as number })),
+      );
+      h.ma2.setData(
+        seriesBars
+          .filter((b) => b.ma2 !== null)
+          .map((b) => ({ time: b.time as Time, value: b.ma2 as number })),
+      );
+      h.ma3.setData(
+        seriesBars
+          .filter((b) => b.ma3 !== null)
+          .map((b) => ({ time: b.time as Time, value: b.ma3 as number })),
+      );
+      h.vol.setData(
+        seriesBars.map((b) => ({
+          time: b.time as Time,
+          value: b.volume,
+          color: volColor(b),
+        })),
+      );
+      h.volMa.setData(
+        seriesBars
+          .filter((b) => b.volMa5 !== null)
+          .map((b) => ({ time: b.time as Time, value: b.volMa5 as number })),
+      );
+
+      if (h.subPrimary && h.subKind) {
+        for (const ln of subPriceLinesRef.current) {
+          h.subPrimary.removePriceLine(ln);
+        }
+        subPriceLinesRef.current = [];
+
+        if (h.subKind === 'dy') {
+          const dySeries = h.subPrimary as ISeriesApi<'Line'>;
+          dySeries.setData(
+            seriesBars
+              .filter((b) => b.dy !== null)
+              .map((b) => ({ time: b.time as Time, value: b.dy as number })),
+          );
+          subPriceLinesRef.current.push(
+            dySeries.createPriceLine({
+              price: 5.0,
+              color: r4BuyColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: 'R4 加底仓 5.0%',
+            }),
+            dySeries.createPriceLine({
+              price: 4.0,
+              color: mutedLine,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: false,
+              title: 'L3/L4 门控 4.0%',
+            }),
+            dySeries.createPriceLine({
+              price: 3.2,
+              color: r4SellColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: 'R4 减底仓 3.2%',
+            }),
+          );
+        } else if (h.subKind === 'pb') {
+          const pbSeries = h.subPrimary as ISeriesApi<'Line'>;
+          pbSeries.setData(
+            seriesBars
+              .filter((b) => b.pb !== null)
+              .map((b) => ({ time: b.time as Time, value: b.pb as number })),
+          );
+          if (quantiles.pb20 !== null) {
+            subPriceLinesRef.current.push(
+              pbSeries.createPriceLine({
+                price: quantiles.pb20,
+                color: r4BuyColor,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dashed,
+                axisLabelVisible: false,
+                title: `20%低估 ${quantiles.pb20.toFixed(2)}`,
+              }),
+            );
+          }
+          if (quantiles.pb50 !== null) {
+            subPriceLinesRef.current.push(
+              pbSeries.createPriceLine({
+                price: quantiles.pb50,
+                color: mutedLine,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dotted,
+                axisLabelVisible: false,
+                title: `中位 ${quantiles.pb50.toFixed(2)}`,
+              }),
+            );
+          }
+          if (quantiles.pb80 !== null) {
+            subPriceLinesRef.current.push(
+              pbSeries.createPriceLine({
+                price: quantiles.pb80,
+                color: r4SellColor,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dashed,
+                axisLabelVisible: false,
+                title: `80%偏贵 ${quantiles.pb80.toFixed(2)}`,
+              }),
+            );
+          }
+          if (
+            quantiles.pbMin !== null &&
+            quantiles.pbMax !== null &&
+            quantiles.pbMin < 1.0 &&
+            quantiles.pbMax > 1.0
+          ) {
+            subPriceLinesRef.current.push(
+              pbSeries.createPriceLine({
+                price: 1.0,
+                color: buyColor,
+                lineWidth: 1,
+                lineStyle: LineStyle.SparseDotted,
+                axisLabelVisible: false,
+                title: 'PB=1.0 破净线',
+              }),
+            );
+          }
+        } else if (h.subKind === 'spread') {
+          const spreadSeries = h.subPrimary as ISeriesApi<'Line'>;
+          spreadSeries.setData(
+            seriesBars
+              .filter((b) => b.dividendSpread !== null)
+              .map((b) => ({ time: b.time as Time, value: b.dividendSpread as number })),
+          );
+          if (h.subSecondary) {
+            h.subSecondary.setData(
+              seriesBars
+                .filter((b) => b.bondYield10y !== null)
+                .map((b) => ({ time: b.time as Time, value: b.bondYield10y as number })),
+            );
+          }
+          subPriceLinesRef.current.push(
+            spreadSeries.createPriceLine({
+              price: 3.0,
+              color: r4BuyColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: '+3.0% 黄金性价比',
+            }),
+            spreadSeries.createPriceLine({
+              price: 2.0,
+              color: r4SellColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: false,
+              title: '+2.0% 红利基准线',
+            }),
+          );
+        } else if (h.subKind === 'val_temp') {
+          const tempSeries = h.subPrimary as ISeriesApi<'Line'>;
+          tempSeries.setData(
+            seriesBars
+              .filter((b) => b.valTemp !== null)
+              .map((b) => ({ time: b.time as Time, value: b.valTemp as number })),
+          );
+          subPriceLinesRef.current.push(
+            tempSeries.createPriceLine({
+              price: 25,
+              color: r4BuyColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: '25° 低估便宜区',
+            }),
+            tempSeries.createPriceLine({
+              price: 50,
+              color: mutedLine,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: false,
+              title: '50° 中枢',
+            }),
+            tempSeries.createPriceLine({
+              price: 75,
+              color: r4SellColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: '75° 偏贵警惕区',
+            }),
+          );
+        } else if (h.subKind === 'pe') {
+          const peSeries = h.subPrimary as ISeriesApi<'Line'>;
+          peSeries.setData(
+            seriesBars
+              .filter((b) => b.peTtm !== null)
+              .map((b) => ({ time: b.time as Time, value: b.peTtm as number })),
+          );
+          if (quantiles.pe20 !== null) {
+            subPriceLinesRef.current.push(
+              peSeries.createPriceLine({
+                price: quantiles.pe20,
+                color: r4BuyColor,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dashed,
+                axisLabelVisible: false,
+                title: `20%低估 ${quantiles.pe20.toFixed(1)}`,
+              }),
+            );
+          }
+          if (quantiles.pe50 !== null) {
+            subPriceLinesRef.current.push(
+              peSeries.createPriceLine({
+                price: quantiles.pe50,
+                color: mutedLine,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dotted,
+                axisLabelVisible: false,
+                title: `中位 ${quantiles.pe50.toFixed(1)}`,
+              }),
+            );
+          }
+          if (quantiles.pe80 !== null) {
+            subPriceLinesRef.current.push(
+              peSeries.createPriceLine({
+                price: quantiles.pe80,
+                color: r4SellColor,
+                lineWidth: 1,
+                lineStyle: LineStyle.Dashed,
+                axisLabelVisible: false,
+                title: `80%偏贵 ${quantiles.pe80.toFixed(1)}`,
+              }),
+            );
+          }
+        } else if (h.subKind === 'macd') {
+          (h.subPrimary as ISeriesApi<'Histogram'>).setData(
+            seriesBars
+              .filter((b) => b.macdHist !== null)
+              .map((b) => ({
+                time: b.time as Time,
+                value: b.macdHist as number,
+                color: macdHistColor(b.macdHist as number),
+              })),
+          );
+          if (h.subSecondary) {
+            h.subSecondary.setData(
+              seriesBars
+                .filter((b) => b.macdDif !== null)
+                .map((b) => ({ time: b.time as Time, value: b.macdDif as number })),
+            );
+          }
+          if (h.subTertiary) {
+            h.subTertiary.setData(
+              seriesBars
+                .filter((b) => b.macdDea !== null)
+                .map((b) => ({ time: b.time as Time, value: b.macdDea as number })),
+            );
+          }
+        }
+      }
+
+      // Restore user zoom/pan when rebuilding for the SAME stock+timeframe (e.g. subTab/theme/priceMode switch)
+      const restoreRange =
+        prevSameViewport ??
+        (savedRangeRef.current?.key === viewportKey ? savedRangeRef.current.range : null);
+      if (restoreRange) {
+        chart.timeScale().setVisibleLogicalRange(restoreRange);
+      } else {
+        const total = seriesBars.length;
+        const countMap: Record<RangePreset, number> =
+          timeframe === 'daily'
+            ? { '3M': 66, '6M': 132, '1Y': 250, '3Y': total, '5Y': total, ALL: total }
+            : timeframe === 'weekly'
+              ? { '3M': 26, '6M': 52, '1Y': 104, '3Y': 156, '5Y': 260, ALL: total }
+              : { '3M': 60, '6M': 60, '1Y': 12, '3Y': 36, '5Y': 60, ALL: total };
+        const showBars = Math.min(total, countMap[rangePreset]);
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, total - showBars),
+          to: total + 6,
+        });
+      }
+      savedRangeRef.current = null;
+    }
+
+    lastDataMetaRef.current = {
+      chart,
+      key: dataKey,
+      len: seriesBars.length,
+      firstTime,
+      lastTime: lastBar.time,
+    };
+
+    // Update Historical B/S Signal Markers in-place
+    if (h.markersPlugin) {
+      if (showSignals && activeMarkers.length > 0) {
+        const sorted = [...activeMarkers].sort((a, b) => a.time.localeCompare(b.time));
+        const lcMarkers: SeriesMarker<Time>[] = sorted.map((m) => {
+          if (m.kind === 'B_S5') {
+            return {
+              time: m.time as Time,
+              position: 'belowBar',
+              shape: 'arrowUp',
+              color: buyColor,
+              text: m.shortLabel,
+              size: 1.15,
+            };
+          }
+          if (m.kind === 'S_S5') {
+            return {
+              time: m.time as Time,
+              position: 'aboveBar',
+              shape: 'arrowDown',
+              color: sellColor,
+              text: m.shortLabel,
+              size: 1.15,
+            };
+          }
+          if (m.kind === 'B_R4') {
+            return {
+              time: m.time as Time,
+              position: 'belowBar',
+              shape: 'circle',
+              color: r4BuyColor,
+              text: m.shortLabel,
+              size: 1.1,
+            };
+          }
+          return {
+            time: m.time as Time,
+            position: 'aboveBar',
+            shape: 'square',
+            color: r4SellColor,
+            text: m.shortLabel,
+            size: 1.1,
+          };
+        });
+        h.markersPlugin.setMarkers(lcMarkers);
+      } else {
+        h.markersPlugin.setMarkers([]);
+      }
+    }
   }, [
     seriesBars,
     activeMarkers,
     markersByDate,
     quantiles,
-    analysis.orderPlan,
-    analysis.position,
-    timeframe,
-    theme,
     showMA,
-    showOrderLines,
     showSignals,
+    analysis.orderPlan.isBearMa60,
+    analysis.position.code,
+    timeframe,
+    priceMode,
+    theme,
     showPane2,
     subTab,
     rangePreset,
   ]);
+
+  // Effect 3: Live S5-Pro Horizontal Order Lines (L1~L4, T-Cost, Take-Profit S / Preview S, R4 Sell) — zero viewport reset!
+  useEffect(() => {
+    const candleSeries = handlesRef.current.candle;
+    if (!candleSeries) return;
+
+    for (const ln of orderLinesRef.current) {
+      candleSeries.removePriceLine(ln);
+    }
+    orderLinesRef.current = [];
+
+    if (!showOrderLines) return;
+
+    const isDark = theme === 'dark';
+    const buyColor = isDark ? '#f87171' : '#c81e1e';
+    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
+    const r4SellColor = isDark ? '#fbbf24' : '#b45309';
+
+    const plan = analysis.orderPlan;
+    const pos = analysis.position;
+
+    plan.levels.forEach((lv, idx) => {
+      const tierNum = idx + 1;
+      const isNext = pos.tier === idx && tierNum <= plan.maxTier;
+      const isBlocked = tierNum > plan.maxTier;
+      const isFilled = idx < pos.tier;
+      if (isFilled) return;
+
+      orderLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: lv,
+          color: isBlocked
+            ? isDark
+              ? '#475569'
+              : '#94a3b8'
+            : isNext
+              ? buyColor
+              : isDark
+                ? 'rgba(248, 113, 113, 0.55)'
+                : 'rgba(200, 30, 30, 0.45)',
+          lineWidth: isNext ? 2 : 1,
+          lineStyle: isNext ? LineStyle.Dashed : LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: isBlocked ? `L${tierNum} (DY<4%禁)` : isNext ? `▶ B-L${tierNum}` : `L${tierNum}`,
+        }),
+      );
+    });
+
+    if (pos.tShares > 0 && pos.tAvgCost > 0) {
+      orderLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: pos.tAvgCost,
+          color: isDark ? '#cbd5e1' : '#334155',
+          lineWidth: 1,
+          lineStyle: LineStyle.SparseDotted,
+          axisLabelVisible: true,
+          title: 'T仓均价',
+        }),
+      );
+    }
+
+    if (plan.nextSell) {
+      orderLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: plan.nextSell.price,
+          color: sellColor,
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `▶ S止盈 (+${(plan.nextSell.tpRate * 100).toFixed(0)}%)`,
+        }),
+      );
+    } else if (plan.previewSellPrice !== null) {
+      const tpPct = (plan.previewSellTpRate * 100).toFixed(0);
+      orderLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: plan.previewSellPrice,
+          color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
+          axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
+          axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: `预S (L1+${tpPct}%)`,
+        }),
+      );
+    }
+
+    if (plan.r4SellPrice !== null) {
+      const isOverheated = plan.r4Zone === 'overheated';
+      orderLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: plan.r4SellPrice,
+          color: isOverheated
+            ? r4SellColor
+            : isDark
+              ? 'rgba(251, 191, 36, 0.62)'
+              : 'rgba(180, 83, 9, 0.52)',
+          axisLabelColor: isOverheated ? r4SellColor : isDark ? '#451a03' : '#fef3c7',
+          axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
+          lineWidth: isOverheated ? 2 : 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: isOverheated ? '▶ S·R4 减底仓' : 'S·R4 (DY<3.2%)',
+        }),
+      );
+    }
+  }, [showOrderLines, analysis.orderPlan, analysis.position, theme, showPane2, subTab, timeframe, hasSeriesBars]);
+
+  // Effect 4: Explicit user click on a range preset button (3M / 6M / 1Y / 3Y / 5Y / ALL)
+  useEffect(() => {
+    if (presetSeq === 0 || !chartRef.current || seriesBars.length === 0) return;
+    const total = seriesBars.length;
+    const countMap: Record<RangePreset, number> =
+      timeframe === 'daily'
+        ? { '3M': 66, '6M': 132, '1Y': 250, '3Y': total, '5Y': total, ALL: total }
+        : timeframe === 'weekly'
+          ? { '3M': 26, '6M': 52, '1Y': 104, '3Y': 156, '5Y': 260, ALL: total }
+          : { '3M': 60, '6M': 60, '1Y': 12, '3Y': 36, '5Y': 60, ALL: total };
+    const showBars = Math.min(total, countMap[rangePreset]);
+    chartRef.current.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, total - showBars),
+      to: total + 6,
+    });
+  }, [presetSeq, rangePreset, seriesBars.length, timeframe]);
 
   // Smoothly scroll chart to focused B/S signal date
   useEffect(() => {
@@ -1106,7 +1424,10 @@ export function StockChart({
                   key={preset}
                   type="button"
                   className={`seg-btn ${activePreset === preset ? 'active' : ''}`}
-                  onClick={() => setRangePreset(preset)}
+                  onClick={() => {
+                    setRangePreset(preset);
+                    setPresetSeq((n) => n + 1);
+                  }}
                 >
                   {preset === 'ALL' ? '全部' : preset}
                 </button>
@@ -1229,6 +1550,20 @@ export function StockChart({
       {/* Multi-pane Lightweight Chart Canvas with floating B/S signal overlay & bar-click context menu */}
       <div
         className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}
+        onPointerDown={(e) => {
+          pointerStartRef.current = { x: e.clientX, y: e.clientY };
+          wasDraggedRef.current = false;
+        }}
+        onPointerMove={(e) => {
+          const st = pointerStartRef.current;
+          if (!st) return;
+          if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8) {
+            wasDraggedRef.current = true;
+          }
+        }}
+        onPointerUp={() => {
+          pointerStartRef.current = null;
+        }}
         onContextMenu={(e) => {
           const bar = hoveredRef.current;
           const el = containerRef.current;

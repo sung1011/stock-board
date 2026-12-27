@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.18',
+    date: '2026-12-27',
+    summary: '重磅体验升级：图表增量刷新不再重置缩放、新增实盘成交台账（含税费微调与一键撤销）、除息一键调价、跨设备二维码同步、按需懒加载及手机端 PWA 适配。',
+  },
+  {
     version: 'v1.17',
     date: '2026-12-27',
     summary: '图表右侧补齐卖点提示：T 仓空仓时显示淡蓝「预S (L1+4%)」参考线，并同步标注 R4 过热减仓价（DY<3.2%）与黄金坑价，不挤压 K 线。',

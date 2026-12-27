@@ -356,3 +356,36 @@ export interface AlertRecord {
   message: string;
   read: boolean;
 }
+
+export type TradeJournalKind = 'BUY_S5' | 'SELL_S5' | 'EX_DIV_ADJUST';
+
+export interface TradeJournalEntry {
+  id: string;
+  timestamp: string; // YYYY-MM-DD HH:mm:ss
+  date: string; // YYYY-MM-DD
+  code: string;
+  name: string;
+  kind: TradeJournalKind;
+  tier?: number;
+  price: number; // execution price or per-share dividend deducted
+  shares: number; // shares bought/sold, or eligible shares for dividend
+  keepShares: number; // shares transferred to baseShares on 卖三留一
+  fee: number; // commission + stamp duty (RMB)
+  realizedPnl: number | null; // net realized P&L on sells, or cash dividend credited on ex-div
+  note: string;
+  beforeSnapshot: {
+    sharedCash: number;
+    position: StockPosition;
+  };
+}
+
+export interface TradeJournalSummary {
+  totalEntries: number;
+  buyCount: number;
+  sellCount: number;
+  exDivCount: number;
+  realizedTPnl: number;
+  totalFees: number;
+  totalDivCredited: number;
+  keptBaseShares: number;
+}

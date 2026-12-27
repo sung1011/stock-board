@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
   BellRing,
   BookOpen,
+  BookOpenCheck,
   FileText,
   History,
   LayoutGrid,
   LineChart,
   Moon,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Smartphone,
   Sun,
@@ -20,7 +22,21 @@ import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { computeDefaultOneYearStartDate } from './engine/backtest';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s5ProR4';
+import {
+  applyExDivAdjustToConfig,
+  applyQuickBuyToConfig,
+  applyQuickSellToConfig,
+  undoLatestJournalEntry,
+  type ExDivAdjustDraft,
+  type QuickBuyDraft,
+  type QuickSellDraft,
+} from './engine/tradeJournal';
 import { playAlertSound, sendBrowserNotification } from './services/alerts';
+import {
+  decodeSyncToken,
+  extractSyncToken,
+  type CrossDeviceSyncPayload,
+} from './services/configSync';
 import {
   evaluateBundleCacheFreshness,
   loadCachedStockBundle,
@@ -49,28 +65,19 @@ import {
   loadPortfolioConfig,
   loadSeenReleaseVersion,
   loadThemePreference,
+  loadTradeJournal,
   saveAlertRecords,
   saveAlertSettings,
   saveBacktestRange,
   savePortfolioConfig,
   saveSeenReleaseVersion,
   saveThemePreference,
+  saveTradeJournal,
   type PersistedBacktestRange,
 } from './services/storage';
-import { BacktestModal } from './components/BacktestModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HoldingsRail } from './components/HoldingsRail';
 import { IntradayChart } from './components/IntradayChart';
-import { MiniStockChart } from './components/MiniStockChart';
-import {
-  AddStockModal,
-  AlertCenterModal,
-  InstallPwaModal,
-  MorningReportModal,
-  PortfolioSettingsModal,
-  RemoveStockModal,
-  StrategySpecModal,
-} from './components/Modals';
-import { SectorBoard } from './components/SectorBoard';
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
 import type {
@@ -84,7 +91,52 @@ import type {
   StockMarketBundle,
   StockPosition,
   Timeframe,
+  TradeJournalEntry,
 } from './types/stock';
+
+// Lazy-loaded heavy views & modals to keep initial PWA bundle lean
+const BacktestModal = lazy(() =>
+  import('./components/BacktestModal').then((m) => ({ default: m.BacktestModal })),
+);
+const SectorBoard = lazy(() =>
+  import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
+);
+const MiniStockChart = lazy(() =>
+  import('./components/MiniStockChart').then((m) => ({ default: m.MiniStockChart })),
+);
+const PortfolioSettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.PortfolioSettingsModal })),
+);
+const SyncImportModal = lazy(() =>
+  import('./components/SyncImportModal').then((m) => ({ default: m.SyncImportModal })),
+);
+const QuickTradeConfirmModal = lazy(() =>
+  import('./components/TradeJournalModals').then((m) => ({ default: m.QuickTradeConfirmModal })),
+);
+const ExDivAdjustModal = lazy(() =>
+  import('./components/TradeJournalModals').then((m) => ({ default: m.ExDivAdjustModal })),
+);
+const TradeJournalModal = lazy(() =>
+  import('./components/TradeJournalModals').then((m) => ({ default: m.TradeJournalModal })),
+);
+const AddStockModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.AddStockModal })),
+);
+const RemoveStockModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.RemoveStockModal })),
+);
+const MorningReportModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.MorningReportModal })),
+);
+const StrategySpecModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.StrategySpecModal })),
+);
+const InstallPwaModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.InstallPwaModal })),
+);
+const AlertCenterModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.AlertCenterModal })),
+);
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -120,6 +172,7 @@ export function App() {
 
   const [alertSettings, setAlertSettings] = useState<AlertSettings>(() => loadAlertSettings());
   const [alertRecords, setAlertRecords] = useState<AlertRecord[]>(() => loadAlertRecords());
+  const [tradeJournal, setTradeJournal] = useState<TradeJournalEntry[]>(() => loadTradeJournal());
   const [bannerAlert, setBannerAlert] = useState<AlertRecord | null>(null);
   const [seenReleaseVersion, setSeenReleaseVersion] = useState<string | null>(() => loadSeenReleaseVersion());
   const [seenReleaseBeforeOpen, setSeenReleaseBeforeOpen] = useState<string | null>(null);
@@ -131,6 +184,13 @@ export function App() {
   const [showSpecModal, setShowSpecModal] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showAlertModal, setShowAlertModal] = useState(false);
+  const [showJournalModal, setShowJournalModal] = useState(false);
+  const [pendingTradeModal, setPendingTradeModal] = useState<{
+    mode: 'buy' | 'sell';
+    code: string;
+  } | null>(null);
+  const [exDivModalCode, setExDivModalCode] = useState<string | null>(null);
+  const [pendingSyncPayload, setPendingSyncPayload] = useState<CrossDeviceSyncPayload | null>(null);
   const [savedBacktestRange, setSavedBacktestRange] = useState<PersistedBacktestRange | null>(() =>
     loadBacktestRange(),
   );
@@ -142,7 +202,7 @@ export function App() {
   const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [focusDate, setFocusDate] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; undoEntryId?: string } | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const prevPricesRef = useRef<Record<string, number>>({});
@@ -168,11 +228,33 @@ export function App() {
     saveAlertRecords(alertRecords);
   }, [alertRecords]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  useEffect(() => {
+    saveTradeJournal(tradeJournal);
+  }, [tradeJournal]);
+
+  const notify = useCallback((msg: string, undoEntryId?: string) => {
+    setToast({ message: msg, undoEntryId });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimer.current = window.setTimeout(() => setToast(null), undoEntryId ? 6500 : 2600);
   }, []);
+
+  // Detect incoming cross-device sync hash (`#sync=S5SYNC1:...`)
+  useEffect(() => {
+    const checkHashSync = () => {
+      const token = extractSyncToken(window.location.hash);
+      if (!token) return;
+      void decodeSyncToken(token)
+        .then((payload) => {
+          setPendingSyncPayload(payload);
+        })
+        .catch(() => {
+          notify('同步链接无效或已损坏');
+        });
+    };
+    checkHashSync();
+    window.addEventListener('hashchange', checkHashSync);
+    return () => window.removeEventListener('hashchange', checkHashSync);
+  }, [notify]);
 
   // Apply theme attribute, sync mobile PWA status bar theme-color & persist
   useEffect(() => {
@@ -560,6 +642,10 @@ export function App() {
     setFocusDate(null);
     setBacktestTarget(null);
     setSavedBacktestRange(null);
+    setTradeJournal([]);
+    setPendingTradeModal(null);
+    setExDivModalCode(null);
+    setShowJournalModal(false);
     setIntradayMap({});
     setBundles({});
     setCacheBootSummary(null);
@@ -738,67 +824,97 @@ export function App() {
     [config.stocks, notify],
   );
 
-  const handleQuickFillBuy = useCallback(
-    (code: string) => {
-      const a = analyses[code];
-      if (!a?.orderPlan.nextBuy) return;
-      const buy = a.orderPlan.nextBuy;
-      const pos = a.position;
-      const newTShares = pos.tShares + buy.shares;
-      const newTotalCost = pos.tShares * pos.tAvgCost + buy.shares * buy.price;
-      const newAvg = newTShares > 0 ? Math.round((newTotalCost / newTShares) * 100) / 100 : 0;
+  const handleQuickFillBuy = useCallback((code: string) => {
+    setPendingTradeModal({ mode: 'buy', code });
+  }, []);
 
-      setConfig((prev) => ({
-        ...prev,
-        sharedCash: Math.max(0, Math.round(prev.sharedCash - buy.amount)),
-        stocks: prev.stocks.map((s) =>
-          s.code === code
-            ? {
-                ...s,
-                tShares: newTShares,
-                tAvgCost: newAvg,
-                tier: Math.min(4, buy.tier) as 0 | 1 | 2 | 3 | 4,
-                lockedHigh: s.lockedHigh ?? a.orderPlan.anchorHigh,
-              }
-            : s,
-        ),
-      }));
-      notify(`已记录 ${pos.name} L${buy.tier} 买入 ${buy.shares} 股 @ ${buy.price.toFixed(2)}`);
-    },
-    [analyses, notify],
-  );
+  const handleQuickFillSell = useCallback((code: string) => {
+    setPendingTradeModal({ mode: 'sell', code });
+  }, []);
 
-  const handleQuickFillSell = useCallback(
-    (code: string) => {
-      const a = analyses[code];
-      if (!a?.orderPlan.nextSell) return;
-      const sell = a.orderPlan.nextSell;
-      const pos = a.position;
-      const proceeds = sell.sellShares * sell.price;
-
-      setConfig((prev) => ({
-        ...prev,
-        sharedCash: Math.round(prev.sharedCash + proceeds),
-        stocks: prev.stocks.map((s) =>
-          s.code === code
-            ? {
-                ...s,
-                baseShares: s.baseShares + sell.keepShares,
-                tShares: 0,
-                tAvgCost: 0,
-                tier: 0,
-                lockedHigh: null,
-              }
-            : s,
-        ),
-      }));
+  const handleConfirmBuy = useCallback(
+    (draft: QuickBuyDraft) => {
+      const res = applyQuickBuyToConfig(configRef.current, draft);
+      if (!res) return;
+      configRef.current = res.nextConfig;
+      setConfig(res.nextConfig);
+      setTradeJournal((prev) => [res.entry, ...prev].slice(0, 200));
       notify(
-        sell.keepShares > 0
-          ? `已记录 ${pos.name} 卖三留一：卖 ${sell.sellShares} 股，${sell.keepShares} 股转入底仓`
-          : `已记录 ${pos.name} 全卖止盈复位 @ ${sell.price.toFixed(2)}`,
+        `已记账 ${res.entry.name} L${draft.tier} 买入 ${draft.shares} 股 @ ${draft.price.toFixed(2)}`,
+        res.entry.id,
       );
     },
-    [analyses, notify],
+    [notify],
+  );
+
+  const handleConfirmSell = useCallback(
+    (draft: QuickSellDraft) => {
+      const res = applyQuickSellToConfig(configRef.current, draft);
+      if (!res) return;
+      configRef.current = res.nextConfig;
+      setConfig(res.nextConfig);
+      setTradeJournal((prev) => [res.entry, ...prev].slice(0, 200));
+      const pnlSuffix =
+        res.entry.realizedPnl !== null
+          ? `（净盈亏 ${res.entry.realizedPnl >= 0 ? '+' : ''}${res.entry.realizedPnl.toFixed(0)} 元）`
+          : '';
+      notify(
+        draft.keepShares > 0
+          ? `已记账 ${res.entry.name} 卖三留一：卖 ${draft.sellShares} 股，留 ${draft.keepShares} 股${pnlSuffix}`
+          : `已记账 ${res.entry.name} 止盈全卖 @ ${draft.price.toFixed(2)}${pnlSuffix}`,
+        res.entry.id,
+      );
+    },
+    [notify],
+  );
+
+  const handleConfirmExDiv = useCallback(
+    (draft: ExDivAdjustDraft) => {
+      const res = applyExDivAdjustToConfig(configRef.current, draft);
+      if (!res) return;
+      configRef.current = res.nextConfig;
+      setConfig(res.nextConfig);
+      setTradeJournal((prev) => [res.entry, ...prev].slice(0, 200));
+      notify(`已完成 ${res.entry.name} 除息一键调价（-${draft.cashPerShare.toFixed(3)} 元/股）`, res.entry.id);
+    },
+    [notify],
+  );
+
+  const handleUndoJournalEntry = useCallback(
+    (entryId: string) => {
+      setTradeJournal((prevJournal) => {
+        const res = undoLatestJournalEntry(configRef.current, prevJournal, entryId);
+        if (!res) {
+          notify('仅支持撤销最新一笔记录');
+          return prevJournal;
+        }
+        configRef.current = res.nextConfig;
+        setConfig(res.nextConfig);
+        notify(`已撤销：${res.undone.name} ${res.undone.note.slice(0, 24)}`);
+        return res.nextJournal;
+      });
+    },
+    [notify],
+  );
+
+  const handleApplySyncedPayload = useCallback(
+    (payload: CrossDeviceSyncPayload) => {
+      configRef.current = payload.config;
+      setConfig(payload.config);
+      if (payload.backtestRange) {
+        setSavedBacktestRange(payload.backtestRange);
+        saveBacktestRange(payload.backtestRange);
+      }
+      const hasUnloaded = payload.config.stocks.some((s) => !bundlesRef.current[s.code]);
+      if (hasUnloaded) {
+        void loadMissingBundles(payload.config.stocks, false);
+      }
+      if (window.location.hash.includes('sync=')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      notify(`已跨设备同步 ${payload.config.stocks.length} 只持仓与参数`);
+    },
+    [loadMissingBundles, notify],
   );
 
   const keepAllowed = config.sharedCash >= config.cashFloor;
@@ -911,6 +1027,20 @@ export function App() {
             >
               <History size={14} />
               回测
+            </button>
+
+            <button
+              id="btn-trade-journal"
+              type="button"
+              className="btn"
+              onClick={() => setShowJournalModal(true)}
+              title="查看实盘成交流水、累计做 T 盈亏与一键撤销"
+            >
+              <BookOpenCheck size={14} />
+              台账
+              {tradeJournal.length > 0 && (
+                <span className="journal-count-pill mono">{tradeJournal.length}</span>
+              )}
             </button>
 
             <button
@@ -1060,17 +1190,28 @@ export function App() {
 
       {/* Main Content */}
       {viewMode === 'sectors' ? (
-        <SectorBoard
-          holdings={config.stocks}
-          theme={theme}
-          autoPoll={autoPoll}
-          isTrading={sessionInfo.isTrading}
-          refreshSignal={sectorRefreshSignal}
-          onJumpHolding={(code) => {
-            setSelectedCode(code);
-            setViewMode('single');
-          }}
-        />
+        <ErrorBoundary title="板块日内模块暂时加载异常">
+          <Suspense
+            fallback={
+              <main className="empty-state">
+                <RefreshCw size={22} className="spin" />
+                <div>正在按需加载「板块日内」模块...</div>
+              </main>
+            }
+          >
+            <SectorBoard
+              holdings={config.stocks}
+              theme={theme}
+              autoPoll={autoPoll}
+              isTrading={sessionInfo.isTrading}
+              refreshSignal={sectorRefreshSignal}
+              onJumpHolding={(code) => {
+                setSelectedCode(code);
+                setViewMode('single');
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : loadingInitial && orderedAnalyses.length === 0 ? (
         <main className="empty-state">
           <RefreshCw size={24} className="spin" />
@@ -1086,7 +1227,7 @@ export function App() {
         </main>
       ) : viewMode === 'grid' ? (
         <main className="workspace grid-view">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 15 }}>多股同屏策略图（{orderedAnalyses.length} 只持仓）</h2>
               <div className="segmented">
@@ -1119,20 +1260,31 @@ export function App() {
             </label>
           </div>
 
-          <div className="multi-grid">
-            {orderedAnalyses.map((a) => (
-              <MiniStockChart
-                key={a.position.code}
-                analysis={a}
-                timeframe={timeframe}
-                theme={theme}
-                onSelect={() => {
-                  setSelectedCode(a.position.code);
-                  setViewMode('single');
-                }}
-              />
-            ))}
-          </div>
+          <ErrorBoundary title="多股同屏图表加载异常">
+            <Suspense
+              fallback={
+                <div className="panel empty-state">
+                  <RefreshCw size={20} className="spin" />
+                  <span>正在加载多股同屏视图...</span>
+                </div>
+              }
+            >
+              <div className="multi-grid">
+                {orderedAnalyses.map((a) => (
+                  <MiniStockChart
+                    key={a.position.code}
+                    analysis={a}
+                    timeframe={timeframe}
+                    theme={theme}
+                    onSelect={() => {
+                      setSelectedCode(a.position.code);
+                      setViewMode('single');
+                    }}
+                  />
+                ))}
+              </div>
+            </Suspense>
+          </ErrorBoundary>
         </main>
       ) : (
         <main className="workspace">
@@ -1239,35 +1391,37 @@ export function App() {
               </div>
 
               {/* Intraday / 5D Chart OR Multi-Pane Daily/Weekly K-Line Chart */}
-              {timeframe === 'intraday' || timeframe === 'intraday5d' ? (
-                <IntradayChart
-                  analysis={selectedAnalysis}
-                  intraday={intradayMap[selectedAnalysis.position.code] ?? null}
-                  loading={!intradayMap[selectedAnalysis.position.code]}
-                  mode={timeframe}
-                  onTimeframeChange={setTimeframe}
-                  theme={theme}
-                  alertEnabled={alertSettings.enabled}
-                  onOpenAlertModal={() => {
-                    setShowAlertModal(true);
-                    setAlertRecords((prev) => prev.map((r) => ({ ...r, read: true })));
-                  }}
-                />
-              ) : (
-                <StockChart
-                  analysis={selectedAnalysis}
-                  timeframe={timeframe}
-                  onTimeframeChange={setTimeframe}
-                  priceMode={priceMode}
-                  onPriceModeChange={setPriceMode}
-                  theme={theme}
-                  focusDate={focusDate}
-                  onClearFocusDate={() => setFocusDate(null)}
-                  onBacktestEntryDate={(entryDate) =>
-                    handleOpenBacktest(selectedAnalysis.position.code, entryDate)
-                  }
-                />
-              )}
+              <ErrorBoundary title="主图模块暂时加载异常">
+                {timeframe === 'intraday' || timeframe === 'intraday5d' ? (
+                  <IntradayChart
+                    analysis={selectedAnalysis}
+                    intraday={intradayMap[selectedAnalysis.position.code] ?? null}
+                    loading={!intradayMap[selectedAnalysis.position.code]}
+                    mode={timeframe}
+                    onTimeframeChange={setTimeframe}
+                    theme={theme}
+                    alertEnabled={alertSettings.enabled}
+                    onOpenAlertModal={() => {
+                      setShowAlertModal(true);
+                      setAlertRecords((prev) => prev.map((r) => ({ ...r, read: true })));
+                    }}
+                  />
+                ) : (
+                  <StockChart
+                    analysis={selectedAnalysis}
+                    timeframe={timeframe}
+                    onTimeframeChange={setTimeframe}
+                    priceMode={priceMode}
+                    onPriceModeChange={setPriceMode}
+                    theme={theme}
+                    focusDate={focusDate}
+                    onClearFocusDate={() => setFocusDate(null)}
+                    onBacktestEntryDate={(entryDate) =>
+                      handleOpenBacktest(selectedAnalysis.position.code, entryDate)
+                    }
+                  />
+                )}
+              </ErrorBoundary>
 
               {/* Historical B/S Signal Timeline */}
               <div className="panel">
@@ -1342,116 +1496,184 @@ export function App() {
 
           {/* Right Rail: Order Plan, R4-Reserve/R3 Diagnosis, Position Editor */}
           {selectedAnalysis && (
-            <StrategyPanel
-              analysis={selectedAnalysis}
-              portfolioReserve={portfolioReserve}
-              canRemove={config.stocks.length > MIN_HOLDINGS}
-              onUpdatePosition={handleUpdatePosition}
-              onQuickFillBuy={handleQuickFillBuy}
-              onQuickFillSell={handleQuickFillSell}
-              onRemoveStock={handleRemoveStock}
-            />
+            <ErrorBoundary title="策略挂单面板暂时异常">
+              <StrategyPanel
+                analysis={selectedAnalysis}
+                portfolioReserve={portfolioReserve}
+                canRemove={config.stocks.length > MIN_HOLDINGS}
+                onUpdatePosition={handleUpdatePosition}
+                onQuickFillBuy={handleQuickFillBuy}
+                onQuickFillSell={handleQuickFillSell}
+                onOpenExDivAdjust={(code) => setExDivModalCode(code)}
+                onRemoveStock={handleRemoveStock}
+              />
+            </ErrorBoundary>
           )}
         </main>
       )}
 
-      {/* Modals */}
-      {showAddModal && (
-        <AddStockModal
-          existingCodes={config.stocks.map((s) => s.code)}
-          onAdd={handleAddStock}
-          onClose={() => setShowAddModal(false)}
-        />
-      )}
+      {/* Lazy-Loaded Modals isolated by ErrorBoundary */}
+      <ErrorBoundary title="弹框加载异常">
+        <Suspense fallback={null}>
+          {showAddModal && (
+            <AddStockModal
+              existingCodes={config.stocks.map((s) => s.code)}
+              onAdd={handleAddStock}
+              onClose={() => setShowAddModal(false)}
+            />
+          )}
 
-      {showRemoveModal && (
-        <RemoveStockModal
-          positions={config.stocks}
-          analyses={analyses}
-          onRemove={handleRemoveStock}
-          onClose={() => setShowRemoveModal(false)}
-        />
-      )}
+          {showRemoveModal && (
+            <RemoveStockModal
+              positions={config.stocks}
+              analyses={analyses}
+              onRemove={handleRemoveStock}
+              onClose={() => setShowRemoveModal(false)}
+            />
+          )}
 
-      {showReportModal && (
-        <MorningReportModal reportText={morningReportText} onClose={() => setShowReportModal(false)} />
-      )}
+          {showReportModal && (
+            <MorningReportModal reportText={morningReportText} onClose={() => setShowReportModal(false)} />
+          )}
 
-      {showSettingsModal && (
-        <PortfolioSettingsModal
-          config={config}
-          onSave={(next) => {
-            setConfig(next);
-            const hasUnloaded = next.stocks.some((s) => !bundles[s.code]);
-            if (hasUnloaded) {
-              void loadMissingBundles(next.stocks, false);
-            }
-            notify('已更新共享现金池与 S5-Pro × R4 参数');
-          }}
-          cacheBootSummary={cacheBootSummary}
-          onClearMarketCache={handleClearMarketCache}
-          onInitializeApp={handleInitializeApp}
-          onClose={() => setShowSettingsModal(false)}
-        />
-      )}
+          {showSettingsModal && (
+            <PortfolioSettingsModal
+              config={config}
+              backtestRange={savedBacktestRange}
+              onSave={(next) => {
+                setConfig(next);
+                const hasUnloaded = next.stocks.some((s) => !bundles[s.code]);
+                if (hasUnloaded) {
+                  void loadMissingBundles(next.stocks, false);
+                }
+                notify('已更新共享现金池与 S5-Pro × R4 参数');
+              }}
+              onApplySyncedPayload={handleApplySyncedPayload}
+              cacheBootSummary={cacheBootSummary}
+              onClearMarketCache={handleClearMarketCache}
+              onInitializeApp={handleInitializeApp}
+              onClose={() => setShowSettingsModal(false)}
+            />
+          )}
 
-      {showSpecModal && <StrategySpecModal onClose={() => setShowSpecModal(false)} />}
+          {showSpecModal && <StrategySpecModal onClose={() => setShowSpecModal(false)} />}
 
-      {showInstallModal && (
-        <InstallPwaModal
-          canNativeInstall={deferredPrompt !== null}
-          onTriggerNativeInstall={async () => {
-            if (!deferredPrompt) return;
-            await deferredPrompt.prompt();
-            const choice = await deferredPrompt.userChoice;
-            if (choice.outcome === 'accepted') {
-              setDeferredPrompt(null);
-              setShowInstallModal(false);
-            }
-          }}
-          onClose={() => setShowInstallModal(false)}
-        />
-      )}
+          {showInstallModal && (
+            <InstallPwaModal
+              canNativeInstall={deferredPrompt !== null}
+              onTriggerNativeInstall={async () => {
+                if (!deferredPrompt) return;
+                await deferredPrompt.prompt();
+                const choice = await deferredPrompt.userChoice;
+                if (choice.outcome === 'accepted') {
+                  setDeferredPrompt(null);
+                  setShowInstallModal(false);
+                }
+              }}
+              onClose={() => setShowInstallModal(false)}
+            />
+          )}
 
-      {showAlertModal && (
-        <AlertCenterModal
-          settings={alertSettings}
-          records={alertRecords}
-          seenReleaseBeforeOpen={seenReleaseBeforeOpen}
-          onUpdateSettings={(next) => setAlertSettings(next)}
-          onClearRecords={() => {
-            seenAlertIdsRef.current.clear();
-            setAlertRecords([]);
-            setBannerAlert(null);
-            notify('已清空报警日志并重置今日去重');
-          }}
-          onJumpToIntraday={(code) => {
-            setSelectedCode(code);
-            setViewMode('single');
-            setTimeframe('intraday');
-          }}
-          onClose={() => setShowAlertModal(false)}
-        />
-      )}
+          {showAlertModal && (
+            <AlertCenterModal
+              settings={alertSettings}
+              records={alertRecords}
+              seenReleaseBeforeOpen={seenReleaseBeforeOpen}
+              onUpdateSettings={(next) => setAlertSettings(next)}
+              onClearRecords={() => {
+                seenAlertIdsRef.current.clear();
+                setAlertRecords([]);
+                setBannerAlert(null);
+                notify('已清空报警日志并重置今日去重');
+              }}
+              onJumpToIntraday={(code) => {
+                setSelectedCode(code);
+                setViewMode('single');
+                setTimeframe('intraday');
+              }}
+              onClose={() => setShowAlertModal(false)}
+            />
+          )}
 
-      {backtestTarget && analyses[backtestTarget.code] && bundles[backtestTarget.code] && (
-        <BacktestModal
-          analysis={analyses[backtestTarget.code]}
-          bundle={bundles[backtestTarget.code]}
-          params={config.params}
-          sharedCash={config.sharedCash}
-          cashFloor={config.cashFloor}
-          stockCount={config.stocks.length}
-          initialStartDate={backtestTarget.startDate}
-          initialEndDate={backtestTarget.endDate}
-          onRangeChange={handleBacktestRangeChange}
-          onClose={() => setBacktestTarget(null)}
-        />
-      )}
+          {backtestTarget && analyses[backtestTarget.code] && bundles[backtestTarget.code] && (
+            <BacktestModal
+              analysis={analyses[backtestTarget.code]}
+              bundle={bundles[backtestTarget.code]}
+              params={config.params}
+              sharedCash={config.sharedCash}
+              cashFloor={config.cashFloor}
+              stockCount={config.stocks.length}
+              initialStartDate={backtestTarget.startDate}
+              initialEndDate={backtestTarget.endDate}
+              onRangeChange={handleBacktestRangeChange}
+              onClose={() => setBacktestTarget(null)}
+            />
+          )}
+
+          {pendingTradeModal && analyses[pendingTradeModal.code] && (
+            <QuickTradeConfirmModal
+              mode={pendingTradeModal.mode}
+              analysis={analyses[pendingTradeModal.code]}
+              sharedCash={config.sharedCash}
+              onConfirmBuy={handleConfirmBuy}
+              onConfirmSell={handleConfirmSell}
+              onClose={() => setPendingTradeModal(null)}
+            />
+          )}
+
+          {exDivModalCode && analyses[exDivModalCode] && (
+            <ExDivAdjustModal
+              analysis={analyses[exDivModalCode]}
+              sharedCash={config.sharedCash}
+              onConfirm={handleConfirmExDiv}
+              onClose={() => setExDivModalCode(null)}
+            />
+          )}
+
+          {showJournalModal && (
+            <TradeJournalModal
+              journal={tradeJournal}
+              onUndoLatest={handleUndoJournalEntry}
+              onClearJournal={() => {
+                setTradeJournal([]);
+                notify('已清空台账记录（当前持仓与现金池保持不变）');
+              }}
+              onClose={() => setShowJournalModal(false)}
+            />
+          )}
+
+          {pendingSyncPayload && (
+            <SyncImportModal
+              payload={pendingSyncPayload}
+              onConfirm={() => {
+                handleApplySyncedPayload(pendingSyncPayload);
+                setPendingSyncPayload(null);
+              }}
+              onCancel={() => {
+                setPendingSyncPayload(null);
+                if (window.location.hash.includes('sync=')) {
+                  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                }
+              }}
+            />
+          )}
+        </Suspense>
+      </ErrorBoundary>
 
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          <span>{toast.message}</span>
+          {toast.undoEntryId && (
+            <button
+              id="btn-toast-undo"
+              type="button"
+              className="toast-undo-btn"
+              onClick={() => handleUndoJournalEntry(toast.undoEntryId!)}
+            >
+              <RotateCcw size={12} />
+              撤销
+            </button>
+          )}
         </div>
       )}
     </div>

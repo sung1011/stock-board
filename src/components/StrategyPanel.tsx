@@ -1,4 +1,4 @@
-import { ArrowDownCircle, ArrowUpCircle, Shield, ShieldAlert, Trash2 } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, CalendarClock, Shield, ShieldAlert, Trash2 } from 'lucide-react';
 import type { PortfolioReserveSummary, StockAnalysis, StockPosition } from '../types/stock';
 
 interface StrategyPanelProps {
@@ -8,6 +8,7 @@ interface StrategyPanelProps {
   onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
   onQuickFillBuy: (code: string) => void;
   onQuickFillSell: (code: string) => void;
+  onOpenExDivAdjust: (code: string) => void;
   onRemoveStock: (code: string) => void;
 }
 
@@ -18,6 +19,7 @@ export function StrategyPanel({
   onUpdatePosition,
   onQuickFillBuy,
   onQuickFillSell,
+  onOpenExDivAdjust,
   onRemoveStock,
 }: StrategyPanelProps) {
   const { position, orderPlan, stats } = analysis;
@@ -59,10 +61,22 @@ export function StrategyPanel({
             </div>
           </div>
 
-          {/* Rule #4 Ex-Dividend Discipline Alert */}
+          {/* Rule #4 Ex-Dividend Discipline Alert + One-Click Adjust Helper */}
           {orderPlan.dividendNotice && (
             <div className="diag-box r4-sell">
-              <strong>[除息纪律]</strong> {orderPlan.dividendNotice.message}
+              <div>
+                <strong>[除息纪律]</strong> {orderPlan.dividendNotice.message}
+              </div>
+              <div style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenExDivAdjust(position.code)}
+                >
+                  <CalendarClock size={12} />
+                  除息一键扣减挂单价
+                </button>
+              </div>
             </div>
           )}
 
@@ -340,17 +354,29 @@ export function StrategyPanel({
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">实盘持仓配置 ({position.code})</h2>
-          <button
-            id="btn-remove-stock"
-            type="button"
-            className="btn btn-sm"
-            disabled={!canRemove}
-            onClick={() => onRemoveStock(position.code)}
-            title={canRemove ? '移出持仓' : '至少保留 1 只股票'}
-          >
-            <Trash2 size={13} />
-            移除
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              id="btn-exdiv-adjust"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onOpenExDivAdjust(position.code)}
+              title="规则四：除息日按每股派息一键下调锁定高点与 T 仓成本"
+            >
+              <CalendarClock size={13} />
+              除息调价
+            </button>
+            <button
+              id="btn-remove-stock"
+              type="button"
+              className="btn btn-sm"
+              disabled={!canRemove}
+              onClick={() => onRemoveStock(position.code)}
+              title={canRemove ? '移出持仓' : '至少保留 1 只股票'}
+            >
+              <Trash2 size={13} />
+              移除
+            </button>
+          </div>
         </div>
 
         <div className="card-body">

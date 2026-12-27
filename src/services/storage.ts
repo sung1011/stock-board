@@ -1,5 +1,11 @@
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, STORAGE_KEY } from '../config/defaults';
-import type { AlertRecord, AlertSettings, PortfolioConfig, StockPosition } from '../types/stock';
+import type {
+  AlertRecord,
+  AlertSettings,
+  PortfolioConfig,
+  StockPosition,
+  TradeJournalEntry,
+} from '../types/stock';
 
 const ALERT_SETTINGS_KEY = 's5_pro_r4_alert_settings_v1';
 const ALERT_RECORDS_KEY = 's5_pro_r4_alert_records_v1';
@@ -144,6 +150,7 @@ export function saveAlertRecords(records: AlertRecord[]): void {
 
 const SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
 const BACKTEST_RANGE_KEY = 's5_pro_r4_backtest_range_v1';
+const TRADE_JOURNAL_KEY = 's5_pro_r4_trade_journal_v1';
 
 export interface PersistedBacktestRange {
   startDate: string; // YYYY-MM-DD
@@ -179,6 +186,28 @@ export function saveBacktestRange(range: PersistedBacktestRange): void {
   }
 }
 
+export function loadTradeJournal(): TradeJournalEntry[] {
+  try {
+    const raw = window.localStorage.getItem(TRADE_JOURNAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as TradeJournalEntry[])
+      .filter((e) => Boolean(e && typeof e.id === 'string' && typeof e.code === 'string'))
+      .slice(0, 200);
+  } catch {
+    return [];
+  }
+}
+
+export function saveTradeJournal(entries: TradeJournalEntry[]): void {
+  try {
+    window.localStorage.setItem(TRADE_JOURNAL_KEY, JSON.stringify(entries.slice(0, 200)));
+  } catch {
+    // ignore
+  }
+}
+
 export function loadSeenReleaseVersion(): string | null {
   try {
     return window.localStorage.getItem(SEEN_RELEASE_KEY);
@@ -204,6 +233,7 @@ export function clearAllLocalStorage(): void {
     window.localStorage.removeItem(ALERT_RECORDS_KEY);
     window.localStorage.removeItem(SEEN_RELEASE_KEY);
     window.localStorage.removeItem(BACKTEST_RANGE_KEY);
+    window.localStorage.removeItem(TRADE_JOURNAL_KEY);
   } catch {
     // ignore
   }

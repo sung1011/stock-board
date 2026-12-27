@@ -8,6 +8,10 @@ import {
   LineStyle,
   createChart,
   createSeriesMarkers,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
@@ -58,6 +62,25 @@ export function IntradayChart({
   onOpenAlertModal,
 }: IntradayChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const priceSeriesRef = useRef<ISeriesApi<'Baseline'> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const prevCloseLineRef = useRef<IPriceLine | null>(null);
+  const orderLinesRef = useRef<IPriceLine[]>([]);
+  const ptByTimeRef = useRef<Map<number, IntradayPoint>>(new Map());
+  const crossingByTimeRef = useRef<Map<number, IntradayCrossing>>(new Map());
+  const fittedViewportKeyRef = useRef<string>('');
+  const lastDataMetaRef = useRef<{
+    chart: IChartApi | null;
+    code: string;
+    mode: string;
+    len: number;
+    firstTime: number;
+    lastTime: number;
+  }>({ chart: null, code: '', mode: '', len: 0, firstTime: 0, lastTime: 0 });
+
   const [showVwap, setShowVwap] = useState(true);
   const [showOrderLines, setShowOrderLines] = useState(true);
   const [hovered, setHovered] = useState<HoveredMinute | null>(null);
@@ -66,6 +89,8 @@ export function IntradayChart({
     if (!intraday) return [];
     return mode === 'intraday' ? intraday.points1d : intraday.points5d;
   }, [intraday, mode]);
+
+  const hasPoints = points.length > 0;
 
   const basePrevClose = useMemo(() => {
     if (points.length === 0) return analysis.quote.prevClose;
@@ -99,15 +124,14 @@ export function IntradayChart({
 
   const latestPoint = points.length > 0 ? points[points.length - 1] : null;
 
+  // Effect 1: Structural chart lifecycle (only rebuilds on mode/theme/mount, never on live quote poll)
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || points.length === 0) return;
+    if (!el || !hasPoints) return;
 
     const isDark = theme === 'dark';
     const upColor = isDark ? '#f25c54' : '#d63638';
     const downColor = isDark ? '#34b37a' : '#15803d';
-    const buyColor = isDark ? '#f87171' : '#c81e1e';
-    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
     const gridColor = isDark ? '#1f2631' : '#eef1f5';
     const borderColor = isDark ? '#2b3442' : '#dde3ea';
     const textColor = isDark ? '#9aa6b8' : '#475569';
@@ -169,11 +193,10 @@ export function IntradayChart({
       },
     });
 
-    // Pane 0: Baseline Intraday Price Curve (Red above prevClose, Green below prevClose)
     const priceSeries = chart.addSeries(
       BaselineSeries,
       {
-        baseValue: { type: 'price', price: basePrevClose },
+        baseValue: { type: 'price', price: 0 },
         topLineColor: upColor,
         topFillColor1: isDark ? 'rgba(242, 92, 84, 0.22)' : 'rgba(214, 54, 56, 0.18)',
         topFillColor2: 'rgba(214, 54, 56, 0.01)',
@@ -187,118 +210,18 @@ export function IntradayChart({
       0,
     );
 
-    priceSeries.setData(
-      points.map((p) => ({
-        time: p.time as UTCTimestamp,
-        value: p.price,
-      })),
+    const vwapSeries = chart.addSeries(
+      LineSeries,
+      {
+        color: '#d97706',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      },
+      0,
     );
 
-    // Previous Close Baseline
-    if (basePrevClose > 0) {
-      priceSeries.createPriceLine({
-        price: basePrevClose,
-        color: isDark ? '#64748b' : '#94a3b8',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: false,
-        title: mode === 'intraday' ? `昨收 ${basePrevClose.toFixed(2)}` : `期初昨收 ${basePrevClose.toFixed(2)}`,
-      });
-    }
-
-    // Yellow VWAP Average Line (分时均价线)
-    if (showVwap) {
-      const vwapSeries = chart.addSeries(
-        LineSeries,
-        {
-          color: '#d97706',
-          lineWidth: 1,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false,
-        },
-        0,
-      );
-      vwapSeries.setData(
-        points.map((p) => ({
-          time: p.time as UTCTimestamp,
-          value: p.avgPrice,
-        })),
-      );
-    }
-
-    // Active Buy/Sell Price Lines (filtered to prevent far-off L3/L4 or R4 from squashing intraday Y-axis)
-    if (showOrderLines) {
-      for (const ln of levelVis.visibleLines) {
-        if (ln.kind === 'preview_sell') {
-          priceSeries.createPriceLine({
-            price: ln.price,
-            color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
-            axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
-            axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: true,
-            title: ln.title,
-          });
-        } else if (ln.kind === 'r4_sell') {
-          const isOverheated = analysis.orderPlan.r4Zone === 'overheated';
-          priceSeries.createPriceLine({
-            price: ln.price,
-            color: isOverheated
-              ? isDark
-                ? '#fbbf24'
-                : '#b45309'
-              : isDark
-                ? 'rgba(251, 191, 36, 0.65)'
-                : 'rgba(180, 83, 9, 0.55)',
-            axisLabelColor: isOverheated
-              ? isDark
-                ? '#fbbf24'
-                : '#b45309'
-              : isDark
-                ? '#451a03'
-                : '#fef3c7',
-            axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
-            lineWidth: isOverheated ? 2 : 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: ln.title,
-          });
-        } else {
-          priceSeries.createPriceLine({
-            price: ln.price,
-            color:
-              ln.kind === 'buy'
-                ? buyColor
-                : ln.kind === 'sell'
-                  ? sellColor
-                  : isDark
-                    ? '#cbd5e1'
-                    : '#334155',
-            lineWidth: ln.kind === 'cost' ? 1 : 2,
-            lineStyle: ln.kind === 'cost' ? LineStyle.SparseDotted : LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: ln.title,
-          });
-        }
-      }
-    }
-
-    // Intraday B/S Crossing Markers
-    if (crossings.length > 0) {
-      const lcMarkers: SeriesMarker<Time>[] = crossings.map((c) => ({
-        time: c.time as UTCTimestamp,
-        position: c.kind === 'BUY_CROSS' ? 'belowBar' : 'aboveBar',
-        shape: c.kind === 'BUY_CROSS' ? 'arrowUp' : 'arrowDown',
-        color: c.kind === 'BUY_CROSS' ? buyColor : sellColor,
-        text: `${c.label} ${c.hhmm}`,
-        size: 1.15,
-      }));
-      createSeriesMarkers(priceSeries, lcMarkers);
-    }
-
-    // Pane 1: Per-minute Volume Histogram
     const volFormatter = (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : `${Math.round(v)}`);
     const volSeries = chart.addSeries(
       HistogramSeries,
@@ -309,47 +232,26 @@ export function IntradayChart({
       },
       1,
     );
-    volSeries.setData(
-      points.map((p, idx) => {
-        const prevPx = idx > 0 ? points[idx - 1].price : p.prevClose;
-        return {
-          time: p.time as UTCTimestamp,
-          value: p.volume,
-          color:
-            p.price >= prevPx
-              ? isDark
-                ? 'rgba(242, 92, 84, 0.58)'
-                : 'rgba(214, 54, 56, 0.52)'
-              : isDark
-                ? 'rgba(52, 179, 122, 0.58)'
-                : 'rgba(21, 128, 61, 0.52)',
-        };
-      }),
-    );
+
+    const markersPlugin = createSeriesMarkers(priceSeries, []);
 
     const panes = chart.panes();
     if (panes[0]) panes[0].setStretchFactor(0.73);
     if (panes[1]) panes[1].setStretchFactor(0.27);
-    const pad = Math.max(8, Math.round(points.length * 0.04));
-    chart.timeScale().setVisibleLogicalRange({
-      from: -pad,
-      to: points.length - 1 + pad,
-    });
 
-    const ptByTime = new Map(points.map((p) => [p.time, p]));
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
         setHovered(null);
         return;
       }
-      const p = ptByTime.get(Number(param.time));
+      const p = ptByTimeRef.current.get(Number(param.time));
       if (!p) {
         setHovered(null);
         return;
       }
       setHovered({
         point: p,
-        crossing: crossingByTime.get(p.time) ?? null,
+        crossing: crossingByTimeRef.current.get(p.time) ?? null,
       });
     });
 
@@ -361,22 +263,237 @@ export function IntradayChart({
     });
     ro.observe(el);
 
+    chartRef.current = chart;
+    priceSeriesRef.current = priceSeries;
+    vwapSeriesRef.current = vwapSeries;
+    volSeriesRef.current = volSeries;
+    markersPluginRef.current = markersPlugin;
+    prevCloseLineRef.current = null;
+    orderLinesRef.current = [];
+    fittedViewportKeyRef.current = '';
+
     return () => {
       ro.disconnect();
       chart.remove();
+      chartRef.current = null;
+      priceSeriesRef.current = null;
+      vwapSeriesRef.current = null;
+      volSeriesRef.current = null;
+      markersPluginRef.current = null;
+      prevCloseLineRef.current = null;
+      orderLinesRef.current = [];
     };
-  }, [
-    points,
-    basePrevClose,
-    showVwap,
-    showOrderLines,
-    levelVis.visibleLines,
-    crossings,
-    crossingByTime,
-    mode,
-    theme,
-    analysis.orderPlan.r4Zone,
-  ]);
+  }, [mode, theme, hasPoints]);
+
+  // Effect 2: Incremental intraday data, VWAP, prevClose baseline, and crossing markers update
+  useEffect(() => {
+    const chart = chartRef.current;
+    const priceSeries = priceSeriesRef.current;
+    const vwapSeries = vwapSeriesRef.current;
+    const volSeries = volSeriesRef.current;
+    if (!chart || !priceSeries || !vwapSeries || !volSeries || points.length === 0) return;
+
+    const isDark = theme === 'dark';
+    const buyColor = isDark ? '#f87171' : '#c81e1e';
+    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
+
+    ptByTimeRef.current = new Map(points.map((p) => [p.time, p]));
+    crossingByTimeRef.current = crossingByTime;
+
+    priceSeries.applyOptions({
+      baseValue: { type: 'price', price: basePrevClose },
+    });
+    vwapSeries.applyOptions({ visible: showVwap });
+
+    const code = analysis.position.code;
+    const firstTime = points[0].time;
+    const lastPt = points[points.length - 1];
+    const prevMeta = lastDataMetaRef.current;
+    const canIncrementalUpdate =
+      prevMeta.chart === chart &&
+      prevMeta.code === code &&
+      prevMeta.mode === mode &&
+      prevMeta.firstTime === firstTime &&
+      points.length >= prevMeta.len &&
+      points.length - prevMeta.len <= 2 &&
+      lastPt.time >= prevMeta.lastTime;
+
+    if (canIncrementalUpdate && prevMeta.len > 0) {
+      // Update modified tail points in-place without resetting zoom/pan
+      const startIdx = Math.max(0, prevMeta.len - 1);
+      for (let i = startIdx; i < points.length; i++) {
+        const p = points[i];
+        const prevPx = i > 0 ? points[i - 1].price : p.prevClose;
+        priceSeries.update({ time: p.time as UTCTimestamp, value: p.price });
+        vwapSeries.update({ time: p.time as UTCTimestamp, value: p.avgPrice });
+        volSeries.update({
+          time: p.time as UTCTimestamp,
+          value: p.volume,
+          color:
+            p.price >= prevPx
+              ? isDark
+                ? 'rgba(242, 92, 84, 0.58)'
+                : 'rgba(214, 54, 56, 0.52)'
+              : isDark
+                ? 'rgba(52, 179, 122, 0.58)'
+                : 'rgba(21, 128, 61, 0.52)',
+        });
+      }
+    } else {
+      priceSeries.setData(
+        points.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.price,
+        })),
+      );
+      vwapSeries.setData(
+        points.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.avgPrice,
+        })),
+      );
+      volSeries.setData(
+        points.map((p, idx) => {
+          const prevPx = idx > 0 ? points[idx - 1].price : p.prevClose;
+          return {
+            time: p.time as UTCTimestamp,
+            value: p.volume,
+            color:
+              p.price >= prevPx
+                ? isDark
+                  ? 'rgba(242, 92, 84, 0.58)'
+                  : 'rgba(214, 54, 56, 0.52)'
+                : isDark
+                  ? 'rgba(52, 179, 122, 0.58)'
+                  : 'rgba(21, 128, 61, 0.52)',
+          };
+        }),
+      );
+    }
+
+    lastDataMetaRef.current = {
+      chart,
+      code,
+      mode,
+      len: points.length,
+      firstTime,
+      lastTime: lastPt.time,
+    };
+
+    // Update previous-close baseline without recreating chart
+    if (prevCloseLineRef.current) {
+      priceSeries.removePriceLine(prevCloseLineRef.current);
+      prevCloseLineRef.current = null;
+    }
+    if (basePrevClose > 0) {
+      prevCloseLineRef.current = priceSeries.createPriceLine({
+        price: basePrevClose,
+        color: isDark ? '#64748b' : '#94a3b8',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+        title: mode === 'intraday' ? `昨收 ${basePrevClose.toFixed(2)}` : `期初昨收 ${basePrevClose.toFixed(2)}`,
+      });
+    }
+
+    // Update B/S crossing markers in-place
+    if (markersPluginRef.current) {
+      const lcMarkers: SeriesMarker<Time>[] = crossings.map((c) => ({
+        time: c.time as UTCTimestamp,
+        position: c.kind === 'BUY_CROSS' ? 'belowBar' : 'aboveBar',
+        shape: c.kind === 'BUY_CROSS' ? 'arrowUp' : 'arrowDown',
+        color: c.kind === 'BUY_CROSS' ? buyColor : sellColor,
+        text: `${c.label} ${c.hhmm}`,
+        size: 1.15,
+      }));
+      markersPluginRef.current.setMarkers(lcMarkers);
+    }
+
+    // Only fit initial viewport when stock or intraday mode changes (never on 15s quote refresh!)
+    const viewportKey = `${code}|${mode}`;
+    if (fittedViewportKeyRef.current !== viewportKey) {
+      const pad = Math.max(8, Math.round(points.length * 0.04));
+      chart.timeScale().setVisibleLogicalRange({
+        from: -pad,
+        to: points.length - 1 + pad,
+      });
+      fittedViewportKeyRef.current = viewportKey;
+    }
+  }, [points, basePrevClose, showVwap, crossings, crossingByTime, mode, theme, analysis.position.code]);
+
+  // Effect 3: Order lines sync in-place (zero chart destruction or viewport reset)
+  useEffect(() => {
+    const priceSeries = priceSeriesRef.current;
+    if (!priceSeries) return;
+
+    for (const ln of orderLinesRef.current) {
+      priceSeries.removePriceLine(ln);
+    }
+    orderLinesRef.current = [];
+
+    if (!showOrderLines) return;
+
+    const isDark = theme === 'dark';
+    const buyColor = isDark ? '#f87171' : '#c81e1e';
+    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
+
+    for (const ln of levelVis.visibleLines) {
+      let created: IPriceLine;
+      if (ln.kind === 'preview_sell') {
+        created = priceSeries.createPriceLine({
+          price: ln.price,
+          color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
+          axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
+          axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: ln.title,
+        });
+      } else if (ln.kind === 'r4_sell') {
+        const isOverheated = analysis.orderPlan.r4Zone === 'overheated';
+        created = priceSeries.createPriceLine({
+          price: ln.price,
+          color: isOverheated
+            ? isDark
+              ? '#fbbf24'
+              : '#b45309'
+            : isDark
+              ? 'rgba(251, 191, 36, 0.65)'
+              : 'rgba(180, 83, 9, 0.55)',
+          axisLabelColor: isOverheated
+            ? isDark
+              ? '#fbbf24'
+              : '#b45309'
+            : isDark
+              ? '#451a03'
+              : '#fef3c7',
+          axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
+          lineWidth: isOverheated ? 2 : 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: ln.title,
+        });
+      } else {
+        created = priceSeries.createPriceLine({
+          price: ln.price,
+          color:
+            ln.kind === 'buy'
+              ? buyColor
+              : ln.kind === 'sell'
+                ? sellColor
+                : isDark
+                  ? '#cbd5e1'
+                  : '#334155',
+          lineWidth: ln.kind === 'cost' ? 1 : 2,
+          lineStyle: ln.kind === 'cost' ? LineStyle.SparseDotted : LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: ln.title,
+        });
+      }
+      orderLinesRef.current.push(created);
+    }
+  }, [showOrderLines, levelVis.visibleLines, analysis.orderPlan.r4Zone, theme, mode, hasPoints]);
 
   const activePoint = hovered?.point ?? latestPoint;
   const activeCrossing = hovered

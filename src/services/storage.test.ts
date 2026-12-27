@@ -9,12 +9,14 @@ import {
   loadPortfolioConfig,
   loadSeenReleaseVersion,
   loadThemePreference,
+  loadTradeJournal,
   saveAlertRecords,
   saveAlertSettings,
   saveBacktestRange,
   savePortfolioConfig,
   saveSeenReleaseVersion,
   saveThemePreference,
+  saveTradeJournal,
 } from './storage';
 
 function createMemoryStorage(): Storage {
@@ -42,7 +44,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('storage clearAllLocalStorage', () => {
-  it('removes all persisted keys and restores default portfolio, theme, alerts, release, and backtest range state', () => {
+  it('removes all persisted keys and restores default portfolio, theme, alerts, release, backtest range, and journal state', () => {
     const localStorageMock = createMemoryStorage();
     vi.stubGlobal('window', { localStorage: localStorageMock });
 
@@ -71,6 +73,27 @@ describe('storage clearAllLocalStorage', () => {
       ]);
       saveSeenReleaseVersion('v1.12');
       saveBacktestRange({ startDate: '2025-07-24', endDate: '2026-06-30' });
+      saveTradeJournal([
+        {
+          id: 'buy-1',
+          timestamp: '2026-12-27 09:35:00',
+          date: '2026-12-27',
+          code: '601318',
+          name: '中国平安',
+          kind: 'BUY_S5',
+          tier: 1,
+          price: 54.31,
+          shares: 500,
+          keepShares: 0,
+          fee: 5,
+          realizedPnl: null,
+          note: 'L1 buy',
+          beforeSnapshot: {
+            sharedCash: DEFAULT_PORTFOLIO.sharedCash,
+            position: DEFAULT_PORTFOLIO.stocks[0],
+          },
+        },
+      ]);
 
       expect(localStorageMock.getItem(STORAGE_KEY)).not.toBeNull();
       expect(loadPortfolioConfig().sharedCash).toBe(123456);
@@ -80,6 +103,7 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadAlertRecords()).toHaveLength(1);
       expect(loadSeenReleaseVersion()).toBe('v1.12');
       expect(loadBacktestRange()).toEqual({ startDate: '2025-07-24', endDate: '2026-06-30' });
+      expect(loadTradeJournal()).toHaveLength(1);
 
       saveBacktestRange({ startDate: '2025-12-25', endDate: null });
       expect(loadBacktestRange()).toEqual({ startDate: '2025-12-25', endDate: null });
@@ -93,6 +117,7 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadAlertRecords()).toEqual([]);
       expect(loadSeenReleaseVersion()).toBeNull();
       expect(loadBacktestRange()).toBeNull();
+      expect(loadTradeJournal()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }
