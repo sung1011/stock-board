@@ -112,19 +112,40 @@ export function savePortfolioConfig(config: PortfolioConfig): void {
   }
 }
 
-export function loadThemePreference(): 'light' | 'dark' {
+export function getSystemTheme(): 'light' | 'dark' {
   try {
-    const saved = window.localStorage.getItem('s5_theme');
-    if (saved === 'dark' || saved === 'light') return saved;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    ) {
+      return 'dark';
+    }
   } catch {
     // ignore
   }
   return 'light';
 }
 
+const THEME_OVERRIDE_KEY = 's5_theme_override';
+
+export function loadSavedThemeOverride(): 'light' | 'dark' | null {
+  try {
+    const saved = window.localStorage.getItem(THEME_OVERRIDE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function loadThemePreference(): 'light' | 'dark' {
+  return loadSavedThemeOverride() ?? getSystemTheme();
+}
+
 export function saveThemePreference(theme: 'light' | 'dark'): void {
   try {
-    window.localStorage.setItem('s5_theme', theme);
+    window.localStorage.setItem(THEME_OVERRIDE_KEY, theme);
   } catch {
     // ignore
   }
@@ -252,6 +273,7 @@ export function clearAllLocalStorage(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem('s5_theme');
+    window.localStorage.removeItem(THEME_OVERRIDE_KEY);
     window.localStorage.removeItem(ALERT_SETTINGS_KEY);
     window.localStorage.removeItem(ALERT_RECORDS_KEY);
     window.localStorage.removeItem(SEEN_RELEASE_KEY);

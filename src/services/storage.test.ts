@@ -172,4 +172,36 @@ describe('storage clearAllLocalStorage', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('follows system prefers-color-scheme initially and respects explicit manual override', () => {
+    const localStorageMock = createMemoryStorage();
+    let darkSystem = true;
+    vi.stubGlobal('window', {
+      localStorage: localStorageMock,
+      matchMedia: (query: string) => ({
+        matches: query === '(prefers-color-scheme: dark)' ? darkSystem : false,
+      }),
+    });
+
+    try {
+      // Legacy auto-written s5_theme='light' must not block OS dark detection
+      localStorageMock.setItem('s5_theme', 'light');
+      expect(loadThemePreference()).toBe('dark');
+
+      // System flips to light -> still follows light
+      darkSystem = false;
+      expect(loadThemePreference()).toBe('light');
+
+      // System dark again, but user manually saves light -> manual override wins
+      darkSystem = true;
+      saveThemePreference('light');
+      expect(loadThemePreference()).toBe('light');
+
+      // Clearing storage restores following system (dark)
+      clearAllLocalStorage();
+      expect(loadThemePreference()).toBe('dark');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

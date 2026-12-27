@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.26',
+    date: '2026-12-27',
+    summary: '初始主题色改为自动跟随系统深色/浅色模式，并在页面首屏渲染前生效，手动切换后仍会记住个人偏好。',
+  },
+  {
     version: 'v1.25',
     date: '2026-12-27',
     summary: '当前版本锁定中国平安与招商银行两只核心持仓，暂不开启标的增删变更；点击「+」新增股票时将弹出付费内容提示。',

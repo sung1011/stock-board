@@ -67,10 +67,12 @@ import {
   DEFAULT_ALERT_SETTINGS,
   clearAllLocalStorage,
   clearPwaCacheStorage,
+  getSystemTheme,
   loadAlertRecords,
   loadAlertSettings,
   loadBacktestRange,
   loadPortfolioConfig,
+  loadSavedThemeOverride,
   loadSeenReleaseVersion,
   loadThemePreference,
   loadTradeJournal,
@@ -174,6 +176,7 @@ function detectStandalonePwa(): boolean {
 export function App() {
   const [config, setConfig] = useState<PortfolioConfig>(() => loadPortfolioConfig());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
+  const [hasManualTheme, setHasManualTheme] = useState<boolean>(() => loadSavedThemeOverride() !== null);
   const [selectedCode, setSelectedCode] = useState<string>(() => loadPortfolioConfig().stocks[0]?.code ?? '601318');
   const [timeframe, setTimeframe] = useState<Timeframe>('daily');
   const [priceMode, setPriceMode] = useState<PriceMode>('qfq');
@@ -279,15 +282,25 @@ export function App() {
     return () => window.removeEventListener('hashchange', checkHashSync);
   }, [notify]);
 
-  // Apply theme attribute, sync mobile PWA status bar theme-color & persist
+  // Apply theme attribute & sync mobile PWA status bar theme-color
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme === 'dark' ? '#161b22' : '#ffffff');
     }
-    saveThemePreference(theme);
   }, [theme]);
+
+  // Follow OS light/dark theme automatically until the user manually toggles
+  useEffect(() => {
+    if (hasManualTheme || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setTheme(e.matches ? 'dark' : 'light');
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [hasManualTheme]);
 
   // Listen for browser PWA install prompt & installed event
   useEffect(() => {
@@ -651,7 +664,8 @@ export function App() {
     lastCachePersistRef.current = 0;
 
     setConfig(freshConfig);
-    setTheme('light');
+    setHasManualTheme(false);
+    setTheme(getSystemTheme());
     setSelectedCode(freshConfig.stocks[0]?.code ?? '601318');
     setTimeframe('daily');
     setPriceMode('qfq');
@@ -1188,8 +1202,17 @@ export function App() {
               id="btn-theme-toggle"
               type="button"
               className="btn btn-icon"
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-              title={theme === 'light' ? '切换深色看盘模式' : '切换浅色纸墨模式'}
+              onClick={() => {
+                const next = theme === 'light' ? 'dark' : 'light';
+                setHasManualTheme(true);
+                saveThemePreference(next);
+                setTheme(next);
+              }}
+              title={
+                theme === 'light'
+                  ? `切换深色看盘模式${hasManualTheme ? '' : '（当前跟随系统）'}`
+                  : `切换浅色纸墨模式${hasManualTheme ? '' : '（当前跟随系统）'}`
+              }
               aria-label="切换主题"
             >
               {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
