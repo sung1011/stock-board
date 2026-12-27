@@ -5,6 +5,7 @@ import {
   BellRing,
   BookOpen,
   BookOpenCheck,
+  Compass,
   FileText,
   History,
   LayoutGrid,
@@ -98,6 +99,9 @@ import type {
 const BacktestModal = lazy(() =>
   import('./components/BacktestModal').then((m) => ({ default: m.BacktestModal })),
 );
+const ScenarioSandboxModal = lazy(() =>
+  import('./components/ScenarioSandboxModal').then((m) => ({ default: m.ScenarioSandboxModal })),
+);
 const SectorBoard = lazy(() =>
   import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
 );
@@ -185,6 +189,7 @@ export function App() {
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [showJournalModal, setShowJournalModal] = useState(false);
+  const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [pendingTradeModal, setPendingTradeModal] = useState<{
     mode: 'buy' | 'sell';
     code: string;
@@ -1023,10 +1028,22 @@ export function App() {
               className="btn"
               disabled={!selectedAnalysis}
               onClick={() => handleOpenBacktest()}
-              title="打开 S5-Pro × R4-Reserve 区间回测（首次默认近 1 年至今日）"
+              title="打开 S5-Pro × R4-Reserve 区间回测与全历史滚动体检"
             >
               <History size={14} />
               回测
+            </button>
+
+            <button
+              id="btn-open-sandbox"
+              type="button"
+              className="btn"
+              disabled={orderedAnalyses.length === 0}
+              onClick={() => setShowSandboxModal(true)}
+              title="打开未来路径「情景沙盘推演器」：基于当前真实持仓与共享现金池进行 What-If 压力测试"
+            >
+              <Compass size={14} />
+              沙盘
             </button>
 
             <button
@@ -1607,6 +1624,17 @@ export function App() {
               initialEndDate={backtestTarget.endDate}
               onRangeChange={handleBacktestRangeChange}
               onClose={() => setBacktestTarget(null)}
+            />
+          )}
+
+          {showSandboxModal && orderedAnalyses.length > 0 && (
+            <ScenarioSandboxModal
+              analyses={orderedAnalyses}
+              primaryCode={activeSelectedCode}
+              params={config.params}
+              sharedCash={config.sharedCash}
+              cashFloor={config.cashFloor}
+              onClose={() => setShowSandboxModal(false)}
             />
           )}
 

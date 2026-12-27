@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.20',
+    date: '2026-12-27',
+    summary: '新增「情景沙盘」推演器：基于真实持仓与共享现金池，支持预设与滑块推演未来阴跌/V反/深熊路径、全组合共振压测、摊薄均价与回本门槛。',
+  },
+  {
     version: 'v1.19',
     date: '2026-12-27',
     summary: '回测新增「全历史滚动体检」：补拉近10年日线，滚动测试1/2/3/5年期任意开局胜率、年化、夏普与L1~L4频次，支持一键下钻明细。',
