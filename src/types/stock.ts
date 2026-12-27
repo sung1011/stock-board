@@ -1,0 +1,214 @@
+export type MarketPrefix = 'sh' | 'sz' | 'bj';
+
+export type Timeframe = 'daily' | 'weekly';
+export type PriceMode = 'qfq' | 'raw';
+
+export interface StrategyParams {
+  steps: [number, number, number, number];
+  mults: [number, number, number, number];
+  tpShallow: number;
+  tpDeep: number;
+  bearMult: number;
+  dyGateDeep: number;
+  dyR4Buy: number;
+  dyR4Sell: number;
+  dyR3Cut: number;
+}
+
+export interface StockPosition {
+  code: string;
+  market: MarketPrefix;
+  name: string;
+  baseShares: number;
+  unitShares: number;
+  tShares: number;
+  tAvgCost: number;
+  tier: 0 | 1 | 2 | 3 | 4;
+  lockedHigh: number | null;
+}
+
+export interface PortfolioConfig {
+  sharedCash: number;
+  cashFloor: number;
+  stocks: StockPosition[];
+  params: StrategyParams;
+}
+
+export interface RawKlineBar {
+  time: string; // YYYY-MM-DD
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number; // 手 (lots = 100 shares)
+}
+
+export interface DailyBar extends RawKlineBar {
+  rawOpen: number;
+  rawHigh: number;
+  rawLow: number;
+  rawClose: number;
+  div: number; // cash dividend per share on this ex-date
+}
+
+export interface DividendRecord {
+  exDate: string; // YYYY-MM-DD
+  cashPerShare: number; // RMB per 1 share
+  planText?: string;
+}
+
+export interface LiveQuote {
+  code: string;
+  market: MarketPrefix;
+  symbol: string; // e.g. sh601318
+  name: string;
+  price: number;
+  prevClose: number;
+  open: number;
+  high: number;
+  low: number;
+  volume: number; // lots (手)
+  amountWan: number; // 万元
+  change: number;
+  changePct: number;
+  turnoverRate: number;
+  peTtm: number;
+  pb: number;
+  dyTtm: number | null; // percentage, e.g. 4.97
+  totalCapYi: number;
+  floatCapYi: number;
+  limitUp: number;
+  limitDown: number;
+  volRatio: number;
+  high52w: number;
+  low52w: number;
+  timestamp: string; // YYYY-MM-DD HH:mm:ss
+  tradeDate: string; // YYYY-MM-DD
+}
+
+export interface StockMarketBundle {
+  code: string;
+  market: MarketPrefix;
+  symbol: string;
+  name: string;
+  quote: LiveQuote;
+  dailyBars: DailyBar[];
+  weeklyBars: RawKlineBar[];
+  dividends: DividendRecord[];
+  fetchedAt: number;
+}
+
+export interface SearchCandidate {
+  code: string;
+  market: MarketPrefix;
+  name: string;
+  category: string;
+}
+
+export interface EnrichedBar extends DailyBar {
+  ma20: number | null;
+  ma60: number | null;
+  ma120: number | null;
+  ma60Slope: number | null;
+  isBearMa60: boolean;
+  divTtm: number;
+  dy: number; // decimal, e.g. 0.0497
+  volMa5: number | null;
+  volMa20: number | null;
+}
+
+export interface WeeklyEnrichedBar extends RawKlineBar {
+  ma5: number | null;
+  ma20: number | null;
+  ma60: number | null;
+  dy: number | null;
+  volMa5: number | null;
+}
+
+export type SignalKind = 'B_S5' | 'S_S5' | 'B_R4' | 'S_R4';
+
+export interface SignalMarker {
+  time: string;
+  kind: SignalKind;
+  shortLabel: string;
+  title: string;
+  tier?: number;
+  rawPrice: number;
+  qfqPrice: number;
+  detail: string;
+}
+
+export type R4Zone = 'golden_pit' | 'neutral' | 'overheated';
+export type R3Zone = 'bull' | 'neutral' | 'bear_cheap' | 'bear_expensive';
+
+export type AlertSeverity = 'trigger_buy' | 'trigger_sell' | 'near_buy' | 'near_sell' | 'r4_buy' | 'r4_sell' | 'bear_breaker' | 'normal';
+
+export interface NextBuyOrder {
+  tier: number; // 1..4
+  price: number;
+  shares: number;
+  amount: number;
+  cashTierLabel: string;
+  distancePct: number; // (currentPrice - price) / currentPrice; <= 0 means triggered
+  triggered: boolean;
+}
+
+export interface NextSellOrder {
+  tpRate: number;
+  price: number;
+  sellShares: number;
+  keepShares: number;
+  modeLabel: string;
+  distancePct: number; // (price - currentPrice) / currentPrice; <= 0 means triggered
+  triggered: boolean;
+}
+
+export interface LiveOrderPlan {
+  lastDate: string;
+  lastPrice: number;
+  divTtm: number;
+  dy: number; // decimal
+  ma20Display: number | null;
+  ma60Display: number | null;
+  ma120Display: number | null;
+  isBearMa60: boolean;
+  stepMult: number;
+  maxTier: 2 | 4;
+  anchorHigh: number;
+  high60d: number;
+  levels: [number, number, number, number];
+  nextBuy: NextBuyOrder | null;
+  nextSell: NextSellOrder | null;
+  baseMarketValue: number;
+  tMarketValue: number;
+  baseWeightPct: number; // 0..1 of total portfolio equity
+  r4Zone: R4Zone;
+  r4Summary: string;
+  r4TargetWeight: number | null;
+  r3Zone: R3Zone;
+  r3Summary: string;
+  keepAllowed: boolean;
+  alertSeverity: AlertSeverity;
+  alertLabel: string;
+}
+
+export interface SimulationStats {
+  shallowTCount: number;
+  deepTCount: number;
+  r4RebalanceCount: number;
+  totalSignals: number;
+  lastSignal: SignalMarker | null;
+}
+
+export interface StockAnalysis {
+  position: StockPosition;
+  quote: LiveQuote;
+  dailyBars: EnrichedBar[];
+  weeklyBars: WeeklyEnrichedBar[];
+  dailyMarkers: SignalMarker[];
+  weeklyMarkers: SignalMarker[];
+  orderPlan: LiveOrderPlan;
+  stats: SimulationStats;
+  dividends: DividendRecord[];
+  fetchedAt: number;
+}

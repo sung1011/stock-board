@@ -1,0 +1,535 @@
+import type {
+  DailyBar,
+  DividendRecord,
+  LiveQuote,
+  MarketPrefix,
+  RawKlineBar,
+  SearchCandidate,
+  StockMarketBundle,
+  StockPosition,
+} from '../types/stock';
+
+export function inferMarket(code: string): MarketPrefix {
+  const clean = code.trim();
+  if (clean.startsWith('6') || clean.startsWith('5') || clean.startsWith('900')) {
+    return 'sh';
+  }
+  if (clean.startsWith('4') || clean.startsWith('8') || clean.startsWith('92')) {
+    return 'bj';
+  }
+  return 'sz';
+}
+
+export function formatSymbol(code: string, market?: MarketPrefix): string {
+  const clean = code.trim();
+  return `${market ?? inferMarket(clean)}${clean}`;
+}
+
+function toNum(v: string | number | undefined, fallback = 0): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
+  if (!v) return fallback;
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function formatTencentTimestamp(raw: string): { timestamp: string; tradeDate: string } {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length >= 14) {
+    const y = digits.slice(0, 4);
+    const m = digits.slice(4, 6);
+    const d = digits.slice(6, 8);
+    const hh = digits.slice(8, 10);
+    const mm = digits.slice(10, 12);
+    const ss = digits.slice(12, 14);
+    return {
+      tradeDate: `${y}-${m}-${d}`,
+      timestamp: `${y}-${m}-${d} ${hh}:${mm}:${ss}`,
+    };
+  }
+  const now = new Date();
+  const iso = now.toISOString().slice(0, 10);
+  return { tradeDate: iso, timestamp: `${iso} --:--:--` };
+}
+
+export function parseTencentQuotePayload(text: string): Record<string, LiveQuote> {
+  const result: Record<string, LiveQuote> = {};
+  const lines = text.split(/\r?\n/).filter((l) => l.includes('="'));
+  for (const line of lines) {
+    const match = line.match(/v_([a-z]{2}\d{6})="([^"]*)"/i);
+    if (!match) continue;
+    const symbol = match[1].toLowerCase();
+    const parts = match[2].split('~');
+    if (parts.length < 47) continue;
+
+    const market = symbol.slice(0, 2) as MarketPrefix;
+    const code = parts[2] || symbol.slice(2);
+    const { timestamp, tradeDate } = formatTencentTimestamp(parts[30] || '');
+    const rawDy = parts[64] ? toNum(parts[64], Number.NaN) : Number.NaN;
+
+    result[symbol] = {
+      code,
+      market,
+      symbol,
+      name: parts[1] || code,
+      price: toNum(parts[3]),
+      prevClose: toNum(parts[4]),
+      open: toNum(parts[5]),
+      volume: toNum(parts[6] || parts[36]),
+      change: toNum(parts[31]),
+      changePct: toNum(parts[32]),
+      high: toNum(parts[33]),
+      low: toNum(parts[34]),
+      amountWan: toNum(parts[37]),
+      turnoverRate: toNum(parts[38]),
+      peTtm: toNum(parts[39]),
+      floatCapYi: toNum(parts[44]),
+      totalCapYi: toNum(parts[45]),
+      pb: toNum(parts[46]),
+      limitUp: toNum(parts[47]),
+      limitDown: toNum(parts[48]),
+      volRatio: toNum(parts[49]),
+      dyTtm: Number.isFinite(rawDy) && rawDy >= 0 ? rawDy : null,
+      high52w: toNum(parts[67]),
+      low52w: toNum(parts[68]),
+      timestamp,
+      tradeDate,
+    };
+  }
+  return result;
+}
+
+export async function fetchLiveQuotes(
+  targets: Array<Pick<StockPosition, 'code' | 'market'>>,
+): Promise<Record<string, LiveQuote>> {
+  if (targets.length === 0) return {};
+  const symbols = targets.map((t) => formatSymbol(t.code, t.market)).join(',');
+  const url = `https://qt.gtimg.cn/q=${symbols}&_=${Date.now()}`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`行情接口返回异常 (${res.status})`);
+  }
+  const buf = await res.arrayBuffer();
+  let text = '';
+  try {
+    text = new TextDecoder('gbk').decode(buf);
+  } catch {
+    text = new TextDecoder('utf-8').decode(buf);
+  }
+  return parseTencentQuotePayload(text);
+}
+
+interface TencentKlineResponse {
+  code: number;
+  data?: Record<
+    string,
+    {
+      day?: string[][];
+      qfqday?: string[][];
+      week?: string[][];
+      qfqweek?: string[][];
+      qt?: Record<string, string[]>;
+    }
+  >;
+}
+
+function parseKlineArray(rows?: string[][]): RawKlineBar[] {
+  if (!Array.isArray(rows)) return [];
+  const bars: RawKlineBar[] = [];
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 6) continue;
+    const time = String(r[0]).slice(0, 10);
+    const open = toNum(r[1]);
+    const close = toNum(r[2]);
+    const high = toNum(r[3]);
+    const low = toNum(r[4]);
+    const volume = toNum(r[5]);
+    if (!time || close <= 0) continue;
+    bars.push({ time, open, high, low, close, volume });
+  }
+  return bars;
+}
+
+async function fetchTencentKline(
+  symbol: string,
+  period: 'day' | 'week',
+  count: number,
+  adjust: '' | 'qfq',
+): Promise<RawKlineBar[]> {
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${symbol},${period},,,${count},${adjust}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`K线接口返回异常 (${res.status})`);
+  }
+  const json = (await res.json()) as TencentKlineResponse;
+  const stockNode = json.data?.[symbol];
+  if (!stockNode) return [];
+  const key = `${adjust}${period}` as keyof typeof stockNode;
+  const rows = (stockNode[key] ?? stockNode[period]) as string[][] | undefined;
+  return parseKlineArray(rows);
+}
+
+const dividendCache = new Map<string, DividendRecord[]>();
+
+export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
+  const clean = code.trim();
+  const cached = dividendCache.get(clean);
+  if (cached) return Promise.resolve(cached);
+
+  if (typeof document === 'undefined') {
+    return Promise.resolve([]);
+  }
+
+  return new Promise((resolve) => {
+    const cbName = `__emDivCb_${clean}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (script.parentNode) script.parentNode.removeChild(script);
+      delete (window as unknown as Record<string, unknown>)[cbName];
+    };
+
+    const timer = window.setTimeout(() => {
+      cleanup();
+      resolve([]);
+    }, 6000);
+
+    (window as unknown as Record<string, unknown>)[cbName] = (payload: {
+      result?: {
+        data?: Array<{
+          EX_DIVIDEND_DATE?: string;
+          PRETAX_BONUS_RMB?: number;
+          IMPL_PLAN_PROFILE?: string;
+        }>;
+      };
+    }) => {
+      cleanup();
+      const rows = payload?.result?.data ?? [];
+      const records: DividendRecord[] = [];
+      for (const r of rows) {
+        if (!r.EX_DIVIDEND_DATE || typeof r.PRETAX_BONUS_RMB !== 'number' || r.PRETAX_BONUS_RMB <= 0) {
+          continue;
+        }
+        records.push({
+          exDate: r.EX_DIVIDEND_DATE.slice(0, 10),
+          cashPerShare: Number((r.PRETAX_BONUS_RMB / 10).toFixed(4)),
+          planText: r.IMPL_PLAN_PROFILE,
+        });
+      }
+      dividendCache.set(clean, records);
+      resolve(records);
+    };
+
+    const params = new URLSearchParams({
+      reportName: 'RPT_SHAREBONUS_DET',
+      columns: 'SECURITY_CODE,EX_DIVIDEND_DATE,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE',
+      filter: `(SECURITY_CODE="${clean}")`,
+      pageSize: '30',
+      sortColumns: 'EX_DIVIDEND_DATE',
+      sortTypes: '-1',
+      callback: cbName,
+    });
+    script.src = `https://datacenter-web.eastmoney.com/api/data/v1/get?${params.toString()}`;
+    script.async = true;
+    script.onerror = () => {
+      cleanup();
+      resolve([]);
+    };
+    document.head.appendChild(script);
+  });
+}
+
+/**
+ * Fallback dividend inference if Eastmoney JSONP is unavailable:
+ * In Tencent's additive QFQ adjustment, (rawClose - qfqClose) drops by the cash dividend on each ex-date.
+ */
+function inferDividendsFromRawAndQfq(rawBars: RawKlineBar[], qfqBars: RawKlineBar[]): DividendRecord[] {
+  const qfqMap = new Map(qfqBars.map((b) => [b.time, b]));
+  const inferred: DividendRecord[] = [];
+  let prevDiff: number | null = null;
+  for (const raw of rawBars) {
+    const qfq = qfqMap.get(raw.time);
+    if (!qfq) continue;
+    const diff = raw.close - qfq.close;
+    if (prevDiff !== null) {
+      const jump = prevDiff - diff;
+      if (jump > 0.03 && jump < raw.close * 0.25) {
+        inferred.push({
+          exDate: raw.time,
+          cashPerShare: Number(jump.toFixed(4)),
+          planText: '自动推算除息',
+        });
+      }
+    }
+    prevDiff = diff;
+  }
+  return inferred;
+}
+
+export function mergeDailyWithLiveQuote(bars: DailyBar[], quote?: LiveQuote): DailyBar[] {
+  if (!quote || quote.price <= 0 || !quote.tradeDate || bars.length === 0) {
+    return bars;
+  }
+  const cloned = bars.slice();
+  const last = cloned[cloned.length - 1];
+  const open = quote.open > 0 ? quote.open : quote.price;
+  const high = Math.max(quote.high > 0 ? quote.high : quote.price, quote.price, open);
+  const low = Math.min(quote.low > 0 ? quote.low : quote.price, quote.price, open);
+  const liveVol = quote.volume > 0 ? quote.volume : last.volume;
+
+  if (last.time === quote.tradeDate) {
+    cloned[cloned.length - 1] = {
+      ...last,
+      open,
+      high,
+      low,
+      close: quote.price,
+      rawOpen: open,
+      rawHigh: high,
+      rawLow: low,
+      rawClose: quote.price,
+      volume: liveVol,
+    };
+  } else if (quote.tradeDate > last.time && quote.open > 0) {
+    cloned.push({
+      time: quote.tradeDate,
+      open,
+      high,
+      low,
+      close: quote.price,
+      rawOpen: open,
+      rawHigh: high,
+      rawLow: low,
+      rawClose: quote.price,
+      volume: liveVol,
+      div: 0,
+    });
+  }
+  return cloned;
+}
+
+function getIsoWeekKey(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((dt.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function mergeWeeklyWithLiveQuote(weeklyBars: RawKlineBar[], quote?: LiveQuote): RawKlineBar[] {
+  if (!quote || quote.price <= 0 || !quote.tradeDate || weeklyBars.length === 0) {
+    return weeklyBars;
+  }
+  const cloned = weeklyBars.slice();
+  const last = cloned[cloned.length - 1];
+  const open = quote.open > 0 ? quote.open : quote.price;
+  const high = Math.max(quote.high > 0 ? quote.high : quote.price, quote.price, open);
+  const low = Math.min(quote.low > 0 ? quote.low : quote.price, quote.price, open);
+
+  if (getIsoWeekKey(last.time) === getIsoWeekKey(quote.tradeDate)) {
+    cloned[cloned.length - 1] = {
+      ...last,
+      time: quote.tradeDate >= last.time ? quote.tradeDate : last.time,
+      high: Math.max(last.high, high),
+      low: Math.min(last.low, low),
+      close: quote.price,
+      volume: quote.tradeDate > last.time ? last.volume + quote.volume : Math.max(last.volume, quote.volume),
+    };
+  } else if (quote.tradeDate > last.time && quote.open > 0) {
+    cloned.push({
+      time: quote.tradeDate,
+      open,
+      high,
+      low,
+      close: quote.price,
+      volume: quote.volume,
+    });
+  }
+  return cloned;
+}
+
+export async function fetchStockBundle(
+  code: string,
+  market?: MarketPrefix,
+  preloadedQuote?: LiveQuote,
+): Promise<StockMarketBundle> {
+  const mkt = market ?? inferMarket(code);
+  const symbol = formatSymbol(code, mkt);
+
+  const [rawDaily, qfqDaily, qfqWeekly, dividendsFetched, quoteMap] = await Promise.all([
+    fetchTencentKline(symbol, 'day', 640, ''),
+    fetchTencentKline(symbol, 'day', 640, 'qfq'),
+    fetchTencentKline(symbol, 'week', 260, 'qfq'),
+    fetchDividendsJsonp(code),
+    preloadedQuote ? Promise.resolve({ [symbol]: preloadedQuote }) : fetchLiveQuotes([{ code, market: mkt }]),
+  ]);
+
+  const quote = quoteMap[symbol];
+  if (!quote || rawDaily.length === 0 || qfqDaily.length === 0) {
+    throw new Error(`未找到股票 ${symbol} 的有效行情数据`);
+  }
+
+  const dividends =
+    dividendsFetched.length > 0 ? dividendsFetched : inferDividendsFromRawAndQfq(rawDaily, qfqDaily);
+
+  const divByDate = new Map<string, number>();
+  for (const d of dividends) {
+    divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
+  }
+
+  const rawByDate = new Map(rawDaily.map((b) => [b.time, b]));
+  const alignedDaily: DailyBar[] = [];
+  for (const q of qfqDaily) {
+    const raw = rawByDate.get(q.time) ?? q;
+    alignedDaily.push({
+      time: q.time,
+      open: q.open,
+      high: q.high,
+      low: q.low,
+      close: q.close,
+      volume: q.volume,
+      rawOpen: raw.open,
+      rawHigh: raw.high,
+      rawLow: raw.low,
+      rawClose: raw.close,
+      div: divByDate.get(q.time) ?? 0,
+    });
+  }
+
+  const dailyBars = mergeDailyWithLiveQuote(alignedDaily, quote);
+  const weeklyBars = mergeWeeklyWithLiveQuote(qfqWeekly, quote);
+
+  return {
+    code,
+    market: mkt,
+    symbol,
+    name: quote.name,
+    quote,
+    dailyBars,
+    weeklyBars,
+    dividends,
+    fetchedAt: Date.now(),
+  };
+}
+
+export const POPULAR_DIVIDEND_STOCKS: SearchCandidate[] = [
+  { code: '601318', market: 'sh', name: '中国平安', category: '保险 · 高股息' },
+  { code: '600036', market: 'sh', name: '招商银行', category: '银行 · 高股息' },
+  { code: '600900', market: 'sh', name: '长江电力', category: '水电 · 公用事业' },
+  { code: '601088', market: 'sh', name: '中国神华', category: '煤炭 · 红利龙头' },
+  { code: '601288', market: 'sh', name: '农业银行', category: '国有大行' },
+  { code: '601398', market: 'sh', name: '工商银行', category: '国有大行' },
+  { code: '601988', market: 'sh', name: '中国银行', category: '国有大行' },
+  { code: '600938', market: 'sh', name: '中国海油', category: '能源 · 高股息' },
+  { code: '600941', market: 'sh', name: '中国移动', category: '通信 · 高股息' },
+  { code: '000333', market: 'sz', name: '美的集团', category: '家电龙头' },
+  { code: '000651', market: 'sz', name: '格力电器', category: '家电 · 高股息' },
+  { code: '600519', market: 'sh', name: '贵州茅台', category: '消费龙头' },
+  { code: '000001', market: 'sz', name: '平安银行', category: '银行' },
+  { code: '601225', market: 'sh', name: '陕西煤业', category: '煤炭 · 高股息' },
+];
+
+export function searchAStocks(query: string): Promise<SearchCandidate[]> {
+  const q = query.trim();
+  if (!q) return Promise.resolve(POPULAR_DIVIDEND_STOCKS);
+
+  const localHits = POPULAR_DIVIDEND_STOCKS.filter(
+    (s) => s.code.includes(q) || s.name.toLowerCase().includes(q.toLowerCase()),
+  );
+
+  if (typeof document === 'undefined') {
+    return Promise.resolve(localHits);
+  }
+
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    let settled = false;
+
+    const finish = (items: SearchCandidate[]) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (script.parentNode) script.parentNode.removeChild(script);
+      resolve(items);
+    };
+
+    const timer = window.setTimeout(() => finish(localHits), 3500);
+
+    script.src = `https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(q)}&t=gp`;
+    script.async = true;
+    script.onload = () => {
+      const raw = (window as unknown as { v_hint?: string }).v_hint ?? '';
+      if (!raw || raw === 'N') {
+        finish(localHits);
+        return;
+      }
+      const parsed: SearchCandidate[] = [];
+      for (const entry of raw.split('^')) {
+        const segs = entry.split('~');
+        if (segs.length < 5) continue;
+        const [mkt, code, name, , cat] = segs;
+        if (!['sh', 'sz', 'bj'].includes(mkt)) continue;
+        if (!/^\d{6}$/.test(code)) continue;
+        if (!cat.startsWith('GP-A') && !cat.includes('ETF')) continue;
+        const decodedName = name.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        );
+        parsed.push({
+          code,
+          market: mkt as MarketPrefix,
+          name: decodedName,
+          category: cat.includes('ETF') ? 'ETF' : mkt.toUpperCase() + ' A股',
+        });
+      }
+      const seen = new Set<string>();
+      const merged: SearchCandidate[] = [];
+      for (const item of [...parsed, ...localHits]) {
+        const key = `${item.market}${item.code}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(item);
+        }
+      }
+      finish(merged.slice(0, 10));
+    };
+    script.onerror = () => finish(localHits);
+    document.head.appendChild(script);
+  });
+}
+
+export function getAShareMarketSession(now = new Date()): {
+  isTrading: boolean;
+  label: string;
+} {
+  // Convert to UTC+8 (Asia/Shanghai)
+  const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+  const cst = new Date(utcMs + 8 * 3600000);
+  const day = cst.getDay();
+  const minutes = cst.getHours() * 60 + cst.getMinutes();
+
+  if (day === 0 || day === 6) {
+    return { isTrading: false, label: '周末休市' };
+  }
+  if (minutes >= 9 * 60 + 15 && minutes < 9 * 60 + 30) {
+    return { isTrading: true, label: '集合竞价' };
+  }
+  if (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) {
+    return { isTrading: true, label: '早盘交易中' };
+  }
+  if (minutes > 11 * 60 + 30 && minutes < 13 * 60) {
+    return { isTrading: false, label: '午间休市' };
+  }
+  if (minutes >= 13 * 60 && minutes <= 15 * 60 + 1) {
+    return { isTrading: true, label: '午盘交易中' };
+  }
+  if (minutes < 9 * 60 + 15) {
+    return { isTrading: false, label: '盘前准备' };
+  }
+  return { isTrading: false, label: '已收盘' };
+}

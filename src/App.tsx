@@ -1,0 +1,725 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FileText,
+  LayoutGrid,
+  LineChart,
+  Moon,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sun,
+} from 'lucide-react';
+import { MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
+import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
+import {
+  fetchLiveQuotes,
+  fetchStockBundle,
+  formatSymbol,
+  getAShareMarketSession,
+  mergeDailyWithLiveQuote,
+  mergeWeeklyWithLiveQuote,
+} from './services/marketData';
+import {
+  loadPortfolioConfig,
+  loadThemePreference,
+  savePortfolioConfig,
+  saveThemePreference,
+} from './services/storage';
+import { HoldingsRail } from './components/HoldingsRail';
+import { MiniStockChart } from './components/MiniStockChart';
+import { AddStockModal, MorningReportModal, PortfolioSettingsModal } from './components/Modals';
+import { StockChart } from './components/StockChart';
+import { StrategyPanel } from './components/StrategyPanel';
+import type {
+  PortfolioConfig,
+  PriceMode,
+  StockAnalysis,
+  StockMarketBundle,
+  StockPosition,
+  Timeframe,
+} from './types/stock';
+
+export function App() {
+  const [config, setConfig] = useState<PortfolioConfig>(() => loadPortfolioConfig());
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
+  const [selectedCode, setSelectedCode] = useState<string>(() => loadPortfolioConfig().stocks[0]?.code ?? '601318');
+  const [timeframe, setTimeframe] = useState<Timeframe>('daily');
+  const [priceMode, setPriceMode] = useState<PriceMode>('qfq');
+  const [viewMode, setViewMode] = useState<'single' | 'grid'>('single');
+  const [autoPoll, setAutoPoll] = useState(true);
+
+  const [bundles, setBundles] = useState<Record<string, StockMarketBundle>>({});
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastSyncTime, setLastSyncTime] = useState<string>('');
+  const [sessionInfo, setSessionInfo] = useState(() => getAShareMarketSession());
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [focusDate, setFocusDate] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const toastTimer = useRef<number | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Apply theme attribute & persist
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    saveThemePreference(theme);
+  }, [theme]);
+
+  // Persist portfolio changes
+  useEffect(() => {
+    savePortfolioConfig(config);
+  }, [config]);
+
+  // Derive valid selected code during render
+  const activeSelectedCode = config.stocks.some((s) => s.code === selectedCode)
+    ? selectedCode
+    : (config.stocks[0]?.code ?? '');
+
+  // Load full K-line + dividend bundles for any stocks not yet fetched
+  const loadMissingBundles = useCallback(async (stocks: StockPosition[], forceAll = false) => {
+    setRefreshing(true);
+    setLoadError(null);
+    try {
+      const targets = forceAll ? stocks : stocks.filter((s) => !bundles[s.code]);
+      if (targets.length === 0) {
+        setRefreshing(false);
+        return;
+      }
+      const quotesMap = await fetchLiveQuotes(targets).catch(() => ({} as Record<string, never>));
+      const fetched = await Promise.all(
+        targets.map(async (s) => {
+          const sym = formatSymbol(s.code, s.market);
+          const bundle = await fetchStockBundle(s.code, s.market, quotesMap[sym]);
+          return [s.code, bundle] as const;
+        }),
+      );
+      setBundles((prev) => {
+        const next = { ...prev };
+        for (const [code, b] of fetched) {
+          next[code] = b;
+        }
+        return next;
+      });
+      setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : '行情数据拉取失败，请点击刷新重试');
+    } finally {
+      setLoadingInitial(false);
+      setRefreshing(false);
+    }
+  }, [bundles]);
+
+  // Initial load on mount
+  const initialLoadedRef = useRef(false);
+  useEffect(() => {
+    if (initialLoadedRef.current) return;
+    initialLoadedRef.current = true;
+    void loadMissingBundles(config.stocks, true);
+  }, [config.stocks, loadMissingBundles]);
+
+  // Fast batch real-time quote refresh (merges into existing daily & weekly bars)
+  const refreshLiveQuotes = useCallback(async () => {
+    if (config.stocks.length === 0) return;
+    setRefreshing(true);
+    setSessionInfo(getAShareMarketSession());
+    try {
+      const quotesMap = await fetchLiveQuotes(config.stocks);
+      setBundles((prev) => {
+        const next = { ...prev };
+        for (const s of config.stocks) {
+          const sym = formatSymbol(s.code, s.market);
+          const q = quotesMap[sym];
+          const existing = prev[s.code];
+          if (q && existing) {
+            next[s.code] = {
+              ...existing,
+              name: q.name || existing.name,
+              quote: q,
+              dailyBars: mergeDailyWithLiveQuote(existing.dailyBars, q),
+              weeklyBars: mergeWeeklyWithLiveQuote(existing.weeklyBars, q),
+              fetchedAt: Date.now(),
+            };
+          }
+        }
+        return next;
+      });
+      setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+    } catch {
+      // Keep last good data silently on transient network blip
+    } finally {
+      setRefreshing(false);
+    }
+  }, [config.stocks]);
+
+  // Auto-poll every 30s (faster during trading hours, 90s outside)
+  useEffect(() => {
+    if (!autoPoll) return;
+    const intervalMs = sessionInfo.isTrading ? 30000 : 90000;
+    const id = window.setInterval(() => {
+      void refreshLiveQuotes();
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [autoPoll, sessionInfo.isTrading, refreshLiveQuotes]);
+
+  // Compute total portfolio equity across all held stocks + shared cash
+  const totalPortfolioEquity = useMemo(() => {
+    const stockSum = config.stocks.reduce((acc, s) => {
+      const price = bundles[s.code]?.quote.price ?? 0;
+      return acc + (s.baseShares + s.tShares) * price;
+    }, 0);
+    return config.sharedCash + stockSum;
+  }, [config.sharedCash, config.stocks, bundles]);
+
+  // Run S5-Pro × R4 analysis for every holding
+  const analyses = useMemo(() => {
+    const map: Record<string, StockAnalysis> = {};
+    for (const pos of config.stocks) {
+      const b = bundles[pos.code];
+      if (!b) continue;
+      map[pos.code] = analyzeStock(
+        b,
+        pos,
+        config.params,
+        config.sharedCash,
+        config.cashFloor,
+        totalPortfolioEquity,
+        config.stocks.length,
+      );
+    }
+    return map;
+  }, [bundles, config, totalPortfolioEquity]);
+
+  const orderedAnalyses = useMemo(
+    () => config.stocks.map((s) => analyses[s.code]).filter((a): a is StockAnalysis => Boolean(a)),
+    [config.stocks, analyses],
+  );
+
+  const selectedAnalysis = analyses[activeSelectedCode] ?? orderedAnalyses[0] ?? null;
+
+  const morningReportText = useMemo(
+    () => buildMorningTextReport(orderedAnalyses, config.sharedCash, config.cashFloor),
+    [orderedAnalyses, config.sharedCash, config.cashFloor],
+  );
+
+  const handleUpdatePosition = useCallback((code: string, patch: Partial<StockPosition>) => {
+    setConfig((prev) => ({
+      ...prev,
+      stocks: prev.stocks.map((s) => (s.code === code ? { ...s, ...patch } : s)),
+    }));
+  }, []);
+
+  const handleAddStock = useCallback(
+    async (candidate: { code: string; market: 'sh' | 'sz' | 'bj'; name: string }) => {
+      if (config.stocks.length >= MAX_HOLDINGS) {
+        throw new Error(`最多支持 ${MAX_HOLDINGS} 只持仓股票`);
+      }
+      if (config.stocks.some((s) => s.code === candidate.code)) {
+        throw new Error(`${candidate.name} (${candidate.code}) 已在持仓中`);
+      }
+      const bundle = await fetchStockBundle(candidate.code, candidate.market);
+      const price = bundle.quote.price || 20;
+      // Suggest ~25,000 RMB per standard grid unit rounded to 100 shares
+      const suggestedUnit = Math.max(100, Math.round(25000 / price / 100) * 100);
+
+      const newPos: StockPosition = {
+        code: bundle.code,
+        market: bundle.market,
+        name: bundle.name,
+        baseShares: 0,
+        unitShares: suggestedUnit,
+        tShares: 0,
+        tAvgCost: 0,
+        tier: 0,
+        lockedHigh: null,
+      };
+
+      setBundles((prev) => ({ ...prev, [bundle.code]: bundle }));
+      setConfig((prev) => ({ ...prev, stocks: [...prev.stocks, newPos] }));
+      setSelectedCode(bundle.code);
+      notify(`已添加 ${bundle.name} (${bundle.code}) · 默认单格 ${suggestedUnit} 股`);
+    },
+    [config.stocks, notify],
+  );
+
+  const handleRemoveStock = useCallback(
+    (code: string) => {
+      if (config.stocks.length <= MIN_HOLDINGS) return;
+      const target = config.stocks.find((s) => s.code === code);
+      setConfig((prev) => ({
+        ...prev,
+        stocks: prev.stocks.filter((s) => s.code !== code),
+      }));
+      notify(`已移出 ${target?.name ?? code}`);
+    },
+    [config.stocks, notify],
+  );
+
+  const handleQuickFillBuy = useCallback(
+    (code: string) => {
+      const a = analyses[code];
+      if (!a?.orderPlan.nextBuy) return;
+      const buy = a.orderPlan.nextBuy;
+      const pos = a.position;
+      const newTShares = pos.tShares + buy.shares;
+      const newTotalCost = pos.tShares * pos.tAvgCost + buy.shares * buy.price;
+      const newAvg = newTShares > 0 ? Math.round((newTotalCost / newTShares) * 100) / 100 : 0;
+
+      setConfig((prev) => ({
+        ...prev,
+        sharedCash: Math.max(0, Math.round(prev.sharedCash - buy.amount)),
+        stocks: prev.stocks.map((s) =>
+          s.code === code
+            ? {
+                ...s,
+                tShares: newTShares,
+                tAvgCost: newAvg,
+                tier: Math.min(4, buy.tier) as 0 | 1 | 2 | 3 | 4,
+                lockedHigh: s.lockedHigh ?? a.orderPlan.anchorHigh,
+              }
+            : s,
+        ),
+      }));
+      notify(`已记录 ${pos.name} L${buy.tier} 买入 ${buy.shares} 股 @ ${buy.price.toFixed(2)}`);
+    },
+    [analyses, notify],
+  );
+
+  const handleQuickFillSell = useCallback(
+    (code: string) => {
+      const a = analyses[code];
+      if (!a?.orderPlan.nextSell) return;
+      const sell = a.orderPlan.nextSell;
+      const pos = a.position;
+      const proceeds = sell.sellShares * sell.price;
+
+      setConfig((prev) => ({
+        ...prev,
+        sharedCash: Math.round(prev.sharedCash + proceeds),
+        stocks: prev.stocks.map((s) =>
+          s.code === code
+            ? {
+                ...s,
+                baseShares: s.baseShares + sell.keepShares,
+                tShares: 0,
+                tAvgCost: 0,
+                tier: 0,
+                lockedHigh: null,
+              }
+            : s,
+        ),
+      }));
+      notify(
+        sell.keepShares > 0
+          ? `已记录 ${pos.name} 卖三留一：卖 ${sell.sellShares} 股，${sell.keepShares} 股转入底仓`
+          : `已记录 ${pos.name} 全卖止盈复位 @ ${sell.price.toFixed(2)}`,
+      );
+    },
+    [analyses, notify],
+  );
+
+  const keepAllowed = config.sharedCash >= config.cashFloor;
+
+  return (
+    <div className="app-shell">
+      {/* Top Bar */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand-group">
+            <div className="brand-mark" aria-hidden="true">
+              S5
+            </div>
+            <div>
+              <h1 className="brand-title">S5-Pro × R4 策略看盘</h1>
+              <div className="brand-sub">
+                <span className={`status-dot ${sessionInfo.isTrading ? 'live' : ''}`} style={{ marginRight: 5 }} />
+                {sessionInfo.label}
+                {lastSyncTime ? ` · 更新 ${lastSyncTime}` : ''}
+              </div>
+            </div>
+          </div>
+
+          <button
+            id="btn-account-summary"
+            type="button"
+            className="account-strip"
+            onClick={() => setShowSettingsModal(true)}
+            title="点击修改共享现金池、保护红线与 S5-Pro 参数"
+          >
+            <div className="account-metric">
+              <span className="account-metric-label">账户总资产</span>
+              <span className="account-metric-val mono">{(totalPortfolioEquity / 10000).toFixed(2)} 万</span>
+            </div>
+            <div className="account-divider" />
+            <div className="account-metric">
+              <span className="account-metric-label">共享现金池</span>
+              <span className="account-metric-val mono">{(config.sharedCash / 10000).toFixed(2)} 万</span>
+            </div>
+            <div className="account-divider" />
+            <span className={`badge ${keepAllowed ? 'badge-r4-buy' : 'badge-r4-sell'}`}>
+              {keepAllowed ? '允许卖三留一' : '低于红线·全卖回血'}
+            </span>
+          </button>
+
+          <div className="topbar-actions">
+            <div className="segmented" role="tablist" aria-label="视图模式">
+              <button
+                id="btn-view-single"
+                type="button"
+                className={`seg-btn ${viewMode === 'single' ? 'active' : ''}`}
+                onClick={() => setViewMode('single')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <LineChart size={13} />
+                精看
+              </button>
+              <button
+                id="btn-view-grid"
+                type="button"
+                className={`seg-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                onClick={() => setViewMode('grid')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <LayoutGrid size={13} />
+                多股同屏
+              </button>
+            </div>
+
+            <button
+              id="btn-morning-report"
+              type="button"
+              className="btn"
+              onClick={() => setShowReportModal(true)}
+            >
+              <FileText size={14} />
+              08:40 挂单
+            </button>
+
+            <button
+              id="btn-add-stock"
+              type="button"
+              className="btn btn-primary"
+              disabled={config.stocks.length >= MAX_HOLDINGS}
+              onClick={() => setShowAddModal(true)}
+            >
+              <Plus size={14} />
+              加股 ({config.stocks.length}/{MAX_HOLDINGS})
+            </button>
+
+            <button
+              id="btn-refresh"
+              type="button"
+              className="btn btn-icon"
+              onClick={() => void refreshLiveQuotes()}
+              title={autoPoll ? '立即刷新行情（自动轮询已开）' : '立即刷新行情'}
+              aria-label="刷新行情"
+            >
+              <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+            </button>
+
+            <button
+              id="btn-settings"
+              type="button"
+              className="btn btn-icon"
+              onClick={() => setShowSettingsModal(true)}
+              title="现金池与策略参数"
+              aria-label="参数设置"
+            >
+              <Settings2 size={14} />
+            </button>
+
+            <button
+              id="btn-theme-toggle"
+              type="button"
+              className="btn btn-icon"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              title={theme === 'light' ? '切换深色看盘模式' : '切换浅色纸墨模式'}
+              aria-label="切换主题"
+            >
+              {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      {loadingInitial && orderedAnalyses.length === 0 ? (
+        <main className="empty-state">
+          <RefreshCw size={24} className="spin" />
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>正在拉取 A 股实时行情、历史 K 线与分红数据...</div>
+          <div style={{ fontSize: 12 }}>首次加载约 1~2 秒，将自动按 S5-Pro × R4 策略标注 B/S 点位</div>
+        </main>
+      ) : loadError && orderedAnalyses.length === 0 ? (
+        <main className="empty-state">
+          <div style={{ fontWeight: 600, color: 'var(--up-color)' }}>{loadError}</div>
+          <button type="button" className="btn btn-primary" onClick={() => void loadMissingBundles(config.stocks, true)}>
+            重新拉取行情
+          </button>
+        </main>
+      ) : viewMode === 'grid' ? (
+        <main className="workspace grid-view">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>多股同屏策略图（{orderedAnalyses.length} 只持仓）</h2>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={`seg-btn ${timeframe === 'daily' ? 'active' : ''}`}
+                  onClick={() => setTimeframe('daily')}
+                >
+                  日线
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${timeframe === 'weekly' ? 'active' : ''}`}
+                  onClick={() => setTimeframe('weekly')}
+                >
+                  周线
+                </button>
+              </div>
+            </div>
+            <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={autoPoll} onChange={(e) => setAutoPoll(e.target.checked)} />
+              自动刷新行情
+            </label>
+          </div>
+
+          <div className="multi-grid">
+            {orderedAnalyses.map((a) => (
+              <MiniStockChart
+                key={a.position.code}
+                analysis={a}
+                timeframe={timeframe}
+                theme={theme}
+                onSelect={() => {
+                  setSelectedCode(a.position.code);
+                  setViewMode('single');
+                }}
+              />
+            ))}
+          </div>
+        </main>
+      ) : (
+        <main className="workspace">
+          {/* Left Rail: Multi-stock holdings & signal radar */}
+          <HoldingsRail
+            positions={config.stocks}
+            analyses={analyses}
+            selectedCode={activeSelectedCode}
+            onSelect={(code) => setSelectedCode(code)}
+            onOpenAdd={() => setShowAddModal(true)}
+          />
+
+          {/* Center Stage: Selected Stock Hero + Multi-pane Chart + Historical B/S Signal Log */}
+          {selectedAnalysis ? (
+            <section className="chart-stage" aria-label="主图分析区">
+              {/* Stock Header Hero */}
+              <div className="panel">
+                <div className="stock-hero">
+                  <div className="stock-hero-left">
+                    <div>
+                      <h2 className="stock-hero-name">
+                        {selectedAnalysis.position.name}
+                        <span className="mono" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 8 }}>
+                          {selectedAnalysis.position.market.toUpperCase()} {selectedAnalysis.position.code}
+                        </span>
+                      </h2>
+                    </div>
+
+                    <div
+                      className={`stock-hero-price mono ${
+                        selectedAnalysis.quote.changePct > 0
+                          ? 'up'
+                          : selectedAnalysis.quote.changePct < 0
+                            ? 'down'
+                            : 'flat'
+                      }`}
+                    >
+                      {selectedAnalysis.quote.price.toFixed(2)}
+                    </div>
+
+                    <div
+                      className={`stock-hero-chg mono ${
+                        selectedAnalysis.quote.changePct > 0
+                          ? 'up'
+                          : selectedAnalysis.quote.changePct < 0
+                            ? 'down'
+                            : 'flat'
+                      }`}
+                    >
+                      {selectedAnalysis.quote.change >= 0 ? '+' : ''}
+                      {selectedAnalysis.quote.change.toFixed(2)} ({selectedAnalysis.quote.changePct >= 0 ? '+' : ''}
+                      {selectedAnalysis.quote.changePct.toFixed(2)}%)
+                    </div>
+                  </div>
+
+                  <div className="stock-hero-kpis mono">
+                    <div className="kpi-chip">
+                      <span className="kpi-label">TTM股息率</span>
+                      <span className="kpi-val" style={{ color: 'var(--r4-buy-color)' }}>
+                        {(selectedAnalysis.orderPlan.dy * 100).toFixed(2)}%
+                      </span>
+                    </div>
+                    <div className="kpi-chip">
+                      <span className="kpi-label">近1年派息</span>
+                      <span className="kpi-val">{selectedAnalysis.orderPlan.divTtm.toFixed(3)}元</span>
+                    </div>
+                    <div className="kpi-chip">
+                      <span className="kpi-label">市净率 PB</span>
+                      <span className="kpi-val">{selectedAnalysis.quote.pb > 0 ? selectedAnalysis.quote.pb.toFixed(2) : '--'}</span>
+                    </div>
+                    <div className="kpi-chip">
+                      <span className="kpi-label">市盈率 PE</span>
+                      <span className="kpi-val">{selectedAnalysis.quote.peTtm > 0 ? selectedAnalysis.quote.peTtm.toFixed(1) : '--'}</span>
+                    </div>
+                    <div className="kpi-chip">
+                      <span className="kpi-label">成交额</span>
+                      <span className="kpi-val">
+                        {selectedAnalysis.quote.amountWan >= 10000
+                          ? `${(selectedAnalysis.quote.amountWan / 10000).toFixed(2)}亿`
+                          : `${Math.round(selectedAnalysis.quote.amountWan)}万`}
+                      </span>
+                    </div>
+                    <div className="kpi-chip">
+                      <span className="kpi-label">换手率</span>
+                      <span className="kpi-val">{selectedAnalysis.quote.turnoverRate.toFixed(2)}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Multi-Pane K-Line + Volume + TTM DY Chart */}
+              <StockChart
+                analysis={selectedAnalysis}
+                timeframe={timeframe}
+                onTimeframeChange={setTimeframe}
+                priceMode={priceMode}
+                onPriceModeChange={setPriceMode}
+                theme={theme}
+                focusDate={focusDate}
+                onClearFocusDate={() => setFocusDate(null)}
+              />
+
+              {/* Historical B/S Signal Timeline */}
+              <div className="panel">
+                <div className="panel-header">
+                  <h3 className="panel-title">
+                    S5-Pro × R4 历史 B/S 触发明细
+                    <span className="badge badge-neutral mono">
+                      共 {selectedAnalysis.dailyMarkers.length} 次 · 成T 浅{selectedAnalysis.stats.shallowTCount}/深
+                      {selectedAnalysis.stats.deepTCount} · R4调仓 {selectedAnalysis.stats.r4RebalanceCount}次
+                    </span>
+                  </h3>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>点击任意一行定位图表</span>
+                </div>
+                <div className="signal-log-wrap">
+                  {selectedAnalysis.dailyMarkers.length === 0 ? (
+                    <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                      近 2.5 年窗口内尚未触发回测信号（可切换其他标的或检查股息率参数）。
+                    </div>
+                  ) : (
+                    <table className="signal-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 105 }}>日期</th>
+                          <th style={{ width: 82 }}>信号</th>
+                          <th style={{ width: 88 }}>成交价</th>
+                          <th>策略触发依据（点击定位）</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...selectedAnalysis.dailyMarkers].reverse().map((m, idx) => (
+                          <tr
+                            key={`${m.time}-${m.shortLabel}-${idx}`}
+                            className="clickable-row"
+                            onClick={() => setFocusDate(m.time)}
+                          >
+                            <td className="mono">{m.time}</td>
+                            <td>
+                              <span
+                                className={`badge ${
+                                  m.kind === 'B_S5'
+                                    ? 'badge-buy-soft'
+                                    : m.kind === 'S_S5'
+                                      ? 'badge-sell-soft'
+                                      : m.kind === 'B_R4'
+                                        ? 'badge-r4-buy'
+                                        : 'badge-r4-sell'
+                                } mono`}
+                              >
+                                {m.shortLabel}
+                              </span>
+                            </td>
+                            <td className="mono" style={{ fontWeight: 600 }}>
+                              {m.rawPrice.toFixed(2)}
+                            </td>
+                            <td style={{ color: 'var(--text-secondary)' }}>{m.detail}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </section>
+          ) : (
+            <div className="panel empty-state">请选择或添加一只持仓股票</div>
+          )}
+
+          {/* Right Rail: Order Plan, R4/R3 Diagnosis, Position Editor */}
+          {selectedAnalysis && (
+            <StrategyPanel
+              analysis={selectedAnalysis}
+              canRemove={config.stocks.length > MIN_HOLDINGS}
+              onUpdatePosition={handleUpdatePosition}
+              onQuickFillBuy={handleQuickFillBuy}
+              onQuickFillSell={handleQuickFillSell}
+              onRemoveStock={handleRemoveStock}
+            />
+          )}
+        </main>
+      )}
+
+      {/* Modals */}
+      {showAddModal && (
+        <AddStockModal
+          existingCodes={config.stocks.map((s) => s.code)}
+          onAdd={handleAddStock}
+          onClose={() => setShowAddModal(false)}
+        />
+      )}
+
+      {showReportModal && (
+        <MorningReportModal reportText={morningReportText} onClose={() => setShowReportModal(false)} />
+      )}
+
+      {showSettingsModal && (
+        <PortfolioSettingsModal
+          config={config}
+          onSave={(next) => {
+            setConfig(next);
+            notify('已更新共享现金池与 S5-Pro × R4 参数');
+          }}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

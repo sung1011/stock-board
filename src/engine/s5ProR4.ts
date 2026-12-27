@@ -1,0 +1,739 @@
+import type {
+  AlertSeverity,
+  DailyBar,
+  DividendRecord,
+  EnrichedBar,
+  LiveOrderPlan,
+  LiveQuote,
+  NextBuyOrder,
+  NextSellOrder,
+  R3Zone,
+  R4Zone,
+  RawKlineBar,
+  SignalMarker,
+  SimulationStats,
+  StockAnalysis,
+  StockMarketBundle,
+  StockPosition,
+  StrategyParams,
+  WeeklyEnrichedBar,
+} from '../types/stock';
+
+const DAY_MS = 86400000;
+
+function parseDateMs(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function calcSma(values: number[], period: number): Array<number | null> {
+  const out: Array<number | null> = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) {
+      sum -= values[i - period];
+    }
+    if (i >= period - 1) {
+      out[i] = sum / period;
+    }
+  }
+  return out;
+}
+
+export function calcRollingTtmDividend(dateStr: string, dividends: DividendRecord[]): number {
+  const targetMs = parseDateMs(dateStr);
+  const windowStart = targetMs - 365 * DAY_MS;
+  let total = 0;
+  for (const d of dividends) {
+    const ms = parseDateMs(d.exDate);
+    if (ms > windowStart && ms <= targetMs) {
+      total += d.cashPerShare;
+    }
+  }
+  return total;
+}
+
+export function enrichDailyBars(
+  bars: DailyBar[],
+  dividends: DividendRecord[],
+  quote?: LiveQuote,
+): EnrichedBar[] {
+  const qfqCloses = bars.map((b) => b.close);
+  const volumes = bars.map((b) => b.volume);
+  const ma20s = calcSma(qfqCloses, 20);
+  const ma60s = calcSma(qfqCloses, 60);
+  const ma120s = calcSma(qfqCloses, 120);
+  const volMa5s = calcSma(volumes, 5);
+  const volMa20s = calcSma(volumes, 20);
+
+  return bars.map((b, i) => {
+    const ma60 = ma60s[i];
+    const prevMa60 = i > 0 ? ma60s[i - 1] : null;
+    const ma60Slope = ma60 !== null && prevMa60 !== null ? ma60 - prevMa60 : null;
+    const isBearMa60 = ma60 !== null && ma60Slope !== null && b.close < ma60 && ma60Slope < 0;
+
+    let divTtm = calcRollingTtmDividend(b.time, dividends);
+    let dy = b.rawClose > 0 ? divTtm / b.rawClose : 0;
+
+    // Fallback to live Tencent TTM DY if historical dividend table was unavailable
+    if (dividends.length === 0 && quote?.dyTtm !== null && quote?.dyTtm !== undefined && quote.dyTtm > 0) {
+      const approxDiv = quote.price * (quote.dyTtm / 100);
+      divTtm = approxDiv;
+      dy = b.rawClose > 0 ? approxDiv / b.rawClose : 0;
+    }
+
+    return {
+      ...b,
+      ma20: ma20s[i],
+      ma60,
+      ma120: ma120s[i],
+      ma60Slope,
+      isBearMa60,
+      divTtm,
+      dy,
+      volMa5: volMa5s[i],
+      volMa20: volMa20s[i],
+    };
+  });
+}
+
+export function buildLadderLevels(
+  anchorHigh: number,
+  steps: [number, number, number, number],
+  mult: number,
+): [number, number, number, number] {
+  const l1 = anchorHigh * (1 - steps[0] * mult);
+  const l2 = l1 * (1 - steps[1] * mult);
+  const l3 = l2 * (1 - steps[2] * mult);
+  const l4 = l3 * (1 - steps[3] * mult);
+  return [l1, l2, l3, l4];
+}
+
+/**
+ * Runs the S5-Pro × R4 single-stock historical simulation to generate B/S chart markers.
+ * Faithfully mirrors `run_regime_s5(mode="R4_val_only")` from Untitled0.ipynb Cell 9.
+ */
+export function simulateS5ProR4(
+  bars: EnrichedBar[],
+  position: StockPosition,
+  params: StrategyParams,
+  sharedCash: number,
+  cashFloor: number,
+  stockCount: number,
+): { markers: SignalMarker[]; stats: SimulationStats } {
+  const markers: SignalMarker[] = [];
+  if (bars.length < 62) {
+    return {
+      markers,
+      stats: { shallowTCount: 0, deepTCount: 0, r4RebalanceCount: 0, totalSignals: 0, lastSignal: null },
+    };
+  }
+
+  // Start once MA60 & MA60 slope are available
+  let startIdx = bars.findIndex((b) => b.ma60 !== null && b.ma60Slope !== null);
+  if (startIdx < 1) startIdx = 60;
+  if (startIdx >= bars.length - 1) {
+    return {
+      markers,
+      stats: { shallowTCount: 0, deepTCount: 0, r4RebalanceCount: 0, totalSignals: 0, lastSignal: null },
+    };
+  }
+
+  const p0 = bars[startIdx].rawClose;
+  const initBaseCash = Math.max(position.baseShares * p0, 153700);
+  const unitCash = Math.max(position.unitShares * p0, 25000);
+  const initCash = Math.max(203650, unitCash * 8);
+  const floorRatio = sharedCash > 0 ? Math.min(0.85, Math.max(0, cashFloor / sharedCash)) : 0.5;
+  const localCashFloor = initCash * floorRatio;
+  const comm = 0.00015;
+  const stamp = 0.0005;
+  const dailyMmf = 0.02 / 252;
+  void stockCount;
+
+  let baseShares = initBaseCash / p0;
+  let tShares = 0;
+  let tCost = 0;
+  let tier = 0;
+  let waveHigh = bars[startIdx].rawHigh;
+  let bearApplied = false;
+  let locked = buildLadderLevels(waveHigh, params.steps, 1.0);
+  let cash = initCash;
+
+  let shallowTCount = 0;
+  let deepTCount = 0;
+  let r4RebalanceCount = 0;
+
+  for (let i = startIdx + 1; i < bars.length; i++) {
+    const row = bars[i];
+    const prev = bars[i - 1];
+    const o = row.rawOpen;
+    const h = row.rawHigh;
+    const l = row.rawLow;
+    const div = row.div;
+    const qfqOffset = row.rawClose - row.close;
+    const toQfq = (rawPx: number) => Math.max(0.01, rawPx - qfqOffset);
+
+    cash *= 1 + dailyMmf;
+
+    // 1. Ex-dividend shift & cash credit
+    if (div > 0) {
+      cash += (baseShares + tShares) * div;
+      waveHigh = Math.max(0.01, waveHigh - div);
+      locked = [
+        Math.max(0.01, locked[0] - div),
+        Math.max(0.01, locked[1] - div),
+        Math.max(0.01, locked[2] - div),
+        Math.max(0.01, locked[3] - div),
+      ];
+      if (tShares > 0) {
+        tCost = Math.max(0, tCost - tShares * div);
+      }
+    }
+
+    // 2. R4 Dividend Yield Cycle Base-Position Rebalance (using prev day DY)
+    const curTotPrev = cash + (baseShares + tShares) * prev.rawClose;
+    if (prev.dy >= params.dyR4Buy) {
+      const targetVal = curTotPrev * 0.4;
+      if (baseShares * o < targetVal * 0.85) {
+        const need = Math.min(targetVal - baseShares * o, cash / (1 + comm));
+        if (need > 10000) {
+          const fee = Math.max(5, need * comm);
+          baseShares += need / o;
+          cash -= need + fee;
+          r4RebalanceCount++;
+          markers.push({
+            time: row.time,
+            kind: 'B_R4',
+            shortLabel: 'B·R4',
+            title: 'R4 深熊黄金坑加底仓',
+            rawPrice: round2(o),
+            qfqPrice: round2(toQfq(o)),
+            detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% ≥ ${(params.dyR4Buy * 100).toFixed(1)}%，按开盘价 ${o.toFixed(2)} 推高底仓至 40%`,
+          });
+        }
+      }
+    } else if (prev.dy > 0 && prev.dy < params.dyR4Sell) {
+      const targetVal = curTotPrev * 0.15;
+      if (baseShares * o > targetVal * 1.15) {
+        const sellSh = (baseShares * o - targetVal) / o;
+        const proc = sellSh * o;
+        cash += proc - Math.max(5, proc * comm) - proc * stamp;
+        baseShares -= sellSh;
+        r4RebalanceCount++;
+        markers.push({
+          time: row.time,
+          kind: 'S_R4',
+          shortLabel: 'S·R4',
+          title: 'R4 估值过热减底仓',
+          rawPrice: round2(o),
+          qfqPrice: round2(toQfq(o)),
+          detail: `前日股息率 ${(prev.dy * 100).toFixed(2)}% < ${(params.dyR4Sell * 100).toFixed(1)}%，按开盘价 ${o.toFixed(2)} 主动减底仓至 15%`,
+        });
+      }
+    }
+
+    // 3. MA60 Bear Circuit Breaker (checked on yesterday's completed bar)
+    const isBearMa60 = prev.isBearMa60;
+    if (isBearMa60 && !bearApplied) {
+      bearApplied = true;
+      if (tier === 0) {
+        locked = buildLadderLevels(waveHigh, params.steps, params.bearMult);
+      } else {
+        let anc = locked[tier - 1];
+        const nextLocked: [number, number, number, number] = [...locked];
+        for (let k = tier; k < 4; k++) {
+          anc = anc * (1 - params.steps[k] * params.bearMult);
+          nextLocked[k] = anc;
+        }
+        locked = nextLocked;
+      }
+    }
+
+    // 4. T+1 Sell Take-Profit
+    const sellable = tShares;
+    let soldToday = false;
+    if (sellable > 0) {
+      const avgCost = tCost / tShares;
+      const tp = tier <= 2 ? params.tpShallow : params.tpDeep;
+      const targetSell = avgCost * (1 + tp);
+      if (h >= targetSell) {
+        const fill = Math.max(o, targetSell);
+        const doKeep = tier >= 3 && cash >= localCashFloor;
+        if (!doKeep) {
+          const proc = sellable * fill;
+          cash += proc - Math.max(5, proc * comm) - proc * stamp;
+          shallowTCount++;
+          markers.push({
+            time: row.time,
+            kind: 'S_S5',
+            shortLabel: tier >= 3 ? 'S·全卖' : 'S',
+            title: tier >= 3 ? 'S5-Pro 现金红线全卖回血' : `S5-Pro L${tier} 浅T止盈`,
+            tier,
+            rawPrice: round2(fill),
+            qfqPrice: round2(toQfq(fill)),
+            detail: `触发 +${(tp * 100).toFixed(1)}% 止盈，成交价 ${fill.toFixed(2)}（T均价 ${avgCost.toFixed(2)}），100% 全卖复位`,
+          });
+        } else {
+          const sellQty = sellable * 0.75;
+          const keepQty = sellable * 0.25;
+          const proc = sellQty * fill;
+          cash += proc - Math.max(5, proc * comm) - proc * stamp;
+          baseShares += keepQty;
+          deepTCount++;
+          markers.push({
+            time: row.time,
+            kind: 'S_S5',
+            shortLabel: 'S·留1',
+            title: `S5-Pro L${tier} 深T卖三留一`,
+            tier,
+            rawPrice: round2(fill),
+            qfqPrice: round2(toQfq(fill)),
+            detail: `触发 +${(tp * 100).toFixed(1)}% 深T止盈，成交价 ${fill.toFixed(2)}（T均价 ${avgCost.toFixed(2)}），卖75%留25%转底仓`,
+          });
+        }
+
+        tShares = 0;
+        tCost = 0;
+        tier = 0;
+        bearApplied = isBearMa60;
+        waveHigh = h;
+        const m = isBearMa60 ? params.bearMult : 1.0;
+        locked = buildLadderLevels(h, params.steps, m);
+        soldToday = true;
+      }
+    }
+
+    // 5. Buy Ladder Execution (max 1 tier per day, DY >= 4% gate for L3/L4)
+    if (!soldToday) {
+      const maxTier = prev.dy >= params.dyGateDeep ? 4 : 2;
+      if (tier < maxTier && l <= locked[tier]) {
+        const fill = Math.min(o, locked[tier]);
+        const orderCash = unitCash * params.mults[tier];
+        if (cash >= orderCash * (1 + comm)) {
+          const fee = Math.max(5, orderCash * comm);
+          cash -= orderCash + fee;
+          tShares += orderCash / fill;
+          tCost += orderCash + fee;
+          tier += 1;
+
+          markers.push({
+            time: row.time,
+            kind: 'B_S5',
+            shortLabel: `B${tier}`,
+            title: `S5-Pro L${tier} 限价买入`,
+            tier,
+            rawPrice: round2(fill),
+            qfqPrice: round2(toQfq(fill)),
+            detail: `触及 L${tier} 档位 ${locked[tier - 1].toFixed(2)}，成交 ${fill.toFixed(2)}（${params.mults[tier - 1]}格 · ${isBearMa60 ? '熊市1.5×步长' : '常规步长'}）`,
+          });
+
+          if (tier === 1) {
+            const m = isBearMa60 ? params.bearMult : 1.0;
+            const l2 = fill * (1 - params.steps[1] * m);
+            const l3 = l2 * (1 - params.steps[2] * m);
+            const l4 = l3 * (1 - params.steps[3] * m);
+            locked = [fill, l2, l3, l4];
+          }
+        }
+      }
+    }
+
+    // 6. End-of-day Unidirectional Ratchet (only when flat & new wave high)
+    if (tier === 0 && h > waveHigh) {
+      waveHigh = h;
+      const m = isBearMa60 ? params.bearMult : 1.0;
+      const cand = buildLadderLevels(h, params.steps, m);
+      locked = [
+        Math.max(locked[0], cand[0]),
+        Math.max(locked[1], cand[1]),
+        Math.max(locked[2], cand[2]),
+        Math.max(locked[3], cand[3]),
+      ];
+    }
+  }
+
+  return {
+    markers,
+    stats: {
+      shallowTCount,
+      deepTCount,
+      r4RebalanceCount,
+      totalSignals: markers.length,
+      lastSignal: markers.length > 0 ? markers[markers.length - 1] : null,
+    },
+  };
+}
+
+/**
+ * Exact port of Cell 10 (`generate_morning_report`) for live intraday & 08:40 morning order guidance.
+ */
+export function computeLiveOrderPlan(
+  bars: EnrichedBar[],
+  quote: LiveQuote,
+  position: StockPosition,
+  params: StrategyParams,
+  sharedCash: number,
+  cashFloor: number,
+  totalPortfolioEquity: number,
+): LiveOrderPlan {
+  const last = bars[bars.length - 1];
+  const lastPrice = quote.price > 0 ? quote.price : last.rawClose;
+  const lastDate = quote.tradeDate || last.time;
+
+  // Use yesterday's completed bar for bear MA60 switch if available, else latest
+  const maRefBar = bars.length >= 2 ? bars[bars.length - 1] : last;
+  const isBearMa60 = maRefBar.isBearMa60;
+  const stepMult = isBearMa60 ? params.bearMult : 1.0;
+
+  // Prefer live dividend yield if dividend records are present; align with Cell 10
+  const divTtm = last.divTtm;
+  const dy = divTtm > 0 && lastPrice > 0 ? divTtm / lastPrice : (quote.dyTtm ?? 0) / 100;
+
+  const recent60 = bars.slice(-60);
+  const high60d = recent60.reduce((mx, b) => Math.max(mx, b.rawHigh), 0);
+  const anchorHigh = position.lockedHigh !== null && position.lockedHigh > 0 ? position.lockedHigh : high60d;
+
+  const levels = buildLadderLevels(anchorHigh, params.steps, stepMult);
+  const maxTier: 2 | 4 = dy >= params.dyGateDeep ? 4 : 2;
+  const keepAllowed = sharedCash >= cashFloor;
+
+  const baseMarketValue = position.baseShares * lastPrice;
+  const tMarketValue = position.tShares * lastPrice;
+  const baseWeightPct = totalPortfolioEquity > 0 ? baseMarketValue / totalPortfolioEquity : 0;
+
+  // Next Buy Order
+  let nextBuy: NextBuyOrder | null = null;
+  if (position.tier < maxTier) {
+    const tierIdx = position.tier as 0 | 1 | 2 | 3;
+    const nextLv = tierIdx + 1;
+    const price = round2(levels[tierIdx]);
+    const shares = position.unitShares * params.mults[tierIdx];
+    const cashTierLabel =
+      nextLv === 1 ? '第1梯队现金' : nextLv <= 3 ? '第2梯队货基ETF' : '第3梯队场外活期';
+    const distancePct = lastPrice > 0 ? (lastPrice - price) / lastPrice : 0;
+    nextBuy = {
+      tier: nextLv,
+      price,
+      shares,
+      amount: price * shares,
+      cashTierLabel,
+      distancePct,
+      triggered: lastPrice <= price,
+    };
+  }
+
+  // Next Sell Order
+  let nextSell: NextSellOrder | null = null;
+  if (position.tShares > 0 && position.tAvgCost > 0) {
+    const tpRate = position.tier <= 2 ? params.tpShallow : params.tpDeep;
+    const price = round2(position.tAvgCost * (1 + tpRate));
+    let sellShares = position.tShares;
+    let keepShares = 0;
+    let modeLabel = '100%全卖复位';
+
+    if (position.tier >= 3 && keepAllowed) {
+      const candidateSell = Math.floor((position.tShares * 0.75) / 100) * 100;
+      if (candidateSell >= 100 && candidateSell < position.tShares) {
+        sellShares = candidateSell;
+        keepShares = position.tShares - sellShares;
+        modeLabel = '卖三留一';
+      }
+    }
+
+    const distancePct = lastPrice > 0 ? (price - lastPrice) / lastPrice : 0;
+    nextSell = {
+      tpRate,
+      price,
+      sellShares,
+      keepShares,
+      modeLabel,
+      distancePct,
+      triggered: lastPrice >= price,
+    };
+  }
+
+  // R4 Dividend Yield Cycle Diagnosis
+  let r4Zone: R4Zone = 'neutral';
+  let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S5-Pro 做 T`;
+  let r4TargetWeight: number | null = null;
+
+  if (dy >= params.dyR4Buy) {
+    r4Zone = 'golden_pit';
+    r4TargetWeight = 0.4;
+    const targetWan = ((totalPortfolioEquity * 0.4) / 10000).toFixed(1);
+    r4Summary = `深熊黄金坑 (DY ${(dy * 100).toFixed(2)}% ≥ 5.0%) · 建议单股底仓逐步推高至 40%（约 ${targetWan} 万）`;
+  } else if (dy > 0 && dy < params.dyR4Sell) {
+    r4Zone = 'overheated';
+    r4TargetWeight = 0.15;
+    const targetWan = ((totalPortfolioEquity * 0.15) / 10000).toFixed(1);
+    r4Summary = `估值过热区 (DY ${(dy * 100).toFixed(2)}% < 3.2%) · 建议主动将底仓减回 15%（约 ${targetWan} 万）`;
+  }
+
+  // R3 Dual-Filter Reference (MA120 ±3% + DY)
+  let r3Zone: R3Zone = 'neutral';
+  let r3Summary = '均线震荡带 (MA120 ±3% 内) · 维持原状态不频繁切换';
+  const ma120 = last.ma120;
+  if (ma120 !== null && ma120 > 0) {
+    if (last.close > ma120 * 1.03) {
+      r3Zone = 'bull';
+      r3Summary = '趋势偏多 (站稳 MA120+3%) · 可顺势偏重底仓，牛市防卖飞';
+    } else if (last.close < ma120 * 0.97 && dy < params.dyR3Cut) {
+      r3Zone = 'bear_expensive';
+      r3Summary = '破位且偏贵 (破 MA120-3% 且 DY<4.2%) · 建议防守减仓至 18%';
+    } else if (last.close < ma120 * 0.97) {
+      r3Zone = 'bear_cheap';
+      r3Summary = '破位但便宜 (破 MA120-3% 且 DY≥4.2%) · 绝不割底仓，按宽漏斗抄底';
+    }
+  }
+
+  // Prioritized Live Signal Alert
+  let alertSeverity: AlertSeverity = 'normal';
+  let alertLabel = nextBuy
+    ? `距 B-L${nextBuy.tier} ${(nextBuy.distancePct * 100).toFixed(1)}%`
+    : `已达 L${position.tier} 上限`;
+
+  if (nextSell?.triggered) {
+    alertSeverity = 'trigger_sell';
+    alertLabel = `触发 S 止盈 (${nextSell.price.toFixed(2)})`;
+  } else if (nextBuy?.triggered) {
+    alertSeverity = 'trigger_buy';
+    alertLabel = `触发 B-L${nextBuy.tier} (${nextBuy.price.toFixed(2)})`;
+  } else if (nextSell && nextSell.distancePct <= 0.015) {
+    alertSeverity = 'near_sell';
+    alertLabel = `临近 S 止盈 (+${(nextSell.distancePct * 100).toFixed(1)}%)`;
+  } else if (nextBuy && nextBuy.distancePct <= 0.015) {
+    alertSeverity = 'near_buy';
+    alertLabel = `临近 B-L${nextBuy.tier} (-${(nextBuy.distancePct * 100).toFixed(1)}%)`;
+  } else if (r4Zone === 'golden_pit') {
+    alertSeverity = 'r4_buy';
+    alertLabel = `R4 黄金坑 · DY ${(dy * 100).toFixed(2)}%`;
+  } else if (r4Zone === 'overheated') {
+    alertSeverity = 'r4_sell';
+    alertLabel = `R4 过热减仓 · DY ${(dy * 100).toFixed(2)}%`;
+  } else if (isBearMa60) {
+    alertSeverity = 'bear_breaker';
+    alertLabel = `熊市熔断 ×${params.bearMult}`;
+  }
+
+  return {
+    lastDate,
+    lastPrice,
+    divTtm,
+    dy,
+    ma20Display: last.ma20,
+    ma60Display: last.ma60,
+    ma120Display: last.ma120,
+    isBearMa60,
+    stepMult,
+    maxTier,
+    anchorHigh: round2(anchorHigh),
+    high60d: round2(high60d),
+    levels: [round2(levels[0]), round2(levels[1]), round2(levels[2]), round2(levels[3])],
+    nextBuy,
+    nextSell,
+    baseMarketValue,
+    tMarketValue,
+    baseWeightPct,
+    r4Zone,
+    r4Summary,
+    r4TargetWeight,
+    r3Zone,
+    r3Summary,
+    keepAllowed,
+    alertSeverity,
+    alertLabel,
+  };
+}
+
+export function enrichWeeklyBars(
+  weeklyBars: RawKlineBar[],
+  dividends: DividendRecord[],
+  quote?: LiveQuote,
+): WeeklyEnrichedBar[] {
+  const closes = weeklyBars.map((b) => b.close);
+  const volumes = weeklyBars.map((b) => b.volume);
+  const ma5s = calcSma(closes, 5);
+  const ma20s = calcSma(closes, 20);
+  const ma60s = calcSma(closes, 60);
+  const volMa5s = calcSma(volumes, 5);
+
+  return weeklyBars.map((b, i) => {
+    const barMs = parseDateMs(b.time);
+    // Reconstruct approximate unadjusted close from additive QFQ + future dividends
+    let futureDivs = 0;
+    for (const d of dividends) {
+      if (parseDateMs(d.exDate) > barMs) {
+        futureDivs += d.cashPerShare;
+      }
+    }
+    const approxRawClose = b.close + futureDivs;
+    const divTtm = calcRollingTtmDividend(b.time, dividends);
+    let dy: number | null = null;
+    if (divTtm > 0 && approxRawClose > 0) {
+      dy = divTtm / approxRawClose;
+    } else if (dividends.length === 0 && quote?.dyTtm && approxRawClose > 0) {
+      dy = (quote.price * (quote.dyTtm / 100)) / approxRawClose;
+    }
+
+    return {
+      ...b,
+      ma5: ma5s[i],
+      ma20: ma20s[i],
+      ma60: ma60s[i],
+      dy,
+      volMa5: volMa5s[i],
+    };
+  });
+}
+
+export function mapDailyMarkersToWeekly(
+  dailyMarkers: SignalMarker[],
+  weeklyBars: RawKlineBar[],
+): SignalMarker[] {
+  if (weeklyBars.length === 0 || dailyMarkers.length === 0) return [];
+  const grouped = new Map<string, SignalMarker>();
+
+  for (const m of dailyMarkers) {
+    let targetBar: RawKlineBar | null = null;
+    for (let i = 0; i < weeklyBars.length; i++) {
+      if (weeklyBars[i].time >= m.time) {
+        targetBar = weeklyBars[i];
+        break;
+      }
+    }
+    if (!targetBar) {
+      targetBar = weeklyBars[weeklyBars.length - 1];
+    }
+    const side = m.kind.startsWith('B') ? 'B' : 'S';
+    const key = `${targetBar.time}:${side}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, {
+        ...m,
+        time: targetBar.time,
+        detail: `[${m.time}] ${m.detail}`,
+      });
+    } else {
+      const mergedLabel = existing.shortLabel.includes(m.shortLabel)
+        ? existing.shortLabel
+        : `${existing.shortLabel}/${m.shortLabel}`;
+      grouped.set(key, {
+        ...existing,
+        shortLabel: mergedLabel,
+        detail: `${existing.detail}；[${m.time}] ${m.detail}`,
+      });
+    }
+  }
+  return Array.from(grouped.values()).sort((a, b) => a.time.localeCompare(b.time));
+}
+
+export function analyzeStock(
+  bundle: StockMarketBundle,
+  position: StockPosition,
+  params: StrategyParams,
+  sharedCash: number,
+  cashFloor: number,
+  totalPortfolioEquity: number,
+  stockCount: number,
+): StockAnalysis {
+  const dailyBars = enrichDailyBars(bundle.dailyBars, bundle.dividends, bundle.quote);
+  const weeklyBars = enrichWeeklyBars(bundle.weeklyBars, bundle.dividends, bundle.quote);
+  const { markers: dailyMarkers, stats } = simulateS5ProR4(
+    dailyBars,
+    position,
+    params,
+    sharedCash,
+    cashFloor,
+    stockCount,
+  );
+  const weeklyMarkers = mapDailyMarkersToWeekly(dailyMarkers, weeklyBars);
+  const orderPlan = computeLiveOrderPlan(
+    dailyBars,
+    bundle.quote,
+    position,
+    params,
+    sharedCash,
+    cashFloor,
+    totalPortfolioEquity,
+  );
+
+  return {
+    position: { ...position, name: bundle.name || position.name },
+    quote: bundle.quote,
+    dailyBars,
+    weeklyBars,
+    dailyMarkers,
+    weeklyMarkers,
+    orderPlan,
+    stats,
+    dividends: bundle.dividends,
+    fetchedAt: bundle.fetchedAt,
+  };
+}
+
+export function buildMorningTextReport(
+  analyses: StockAnalysis[],
+  sharedCash: number,
+  cashFloor: number,
+): string {
+  if (analyses.length === 0) return '';
+  const stockEq = analyses.reduce(
+    (sum, a) => sum + (a.position.baseShares + a.position.tShares) * a.orderPlan.lastPrice,
+    0,
+  );
+  const totalEq = sharedCash + stockEq;
+  const keepAllowed = sharedCash >= cashFloor;
+  const latestDate = analyses[0].orderPlan.lastDate;
+
+  const lines: string[] = [
+    `📊 【S5-Pro × R4 早盘实盘策略报告】  行情日: ${latestDate}`,
+    `💰 账户总资产: ${(totalEq / 10000).toFixed(2)}万 | 共享现金池: ${(sharedCash / 10000).toFixed(2)}万 (${keepAllowed ? '✅ 正常·允许卖三留一' : '⚠️ 低于红线·100%全卖回血'})`,
+    '------------------------------------------------------------',
+  ];
+
+  for (const a of analyses) {
+    const p = a.orderPlan;
+    const pos = a.position;
+    lines.push(
+      `\n▶ 【${pos.name} (${pos.code})】 最新: ${p.lastPrice.toFixed(2)} | 近一年派息: ${p.divTtm.toFixed(3)} | TTM股息率: ${(p.dy * 100).toFixed(2)}%`,
+    );
+    lines.push(
+      `   • 14:55 均线参考: MA20=${p.ma20Display?.toFixed(2) ?? '--'} | MA60=${p.ma60Display?.toFixed(2) ?? '--'} | MA120=${p.ma120Display?.toFixed(2) ?? '--'}`,
+    );
+    lines.push(
+      `   • 熊市熔断: ${p.isBearMa60 ? `🔴 开启 (步长×${p.stepMult})` : '🟢 关闭 (步长×1.0)'} | 估值门控: ${p.maxTier === 4 ? '允许 L1~L4' : '⚠️ 高估仅限 L1~L2'}`,
+    );
+    lines.push(`   • [R4 股息率周期]: ${p.r4Summary}`);
+    lines.push(`   • [R3 双滤网参考]: ${p.r3Summary}`);
+    lines.push(`   📌 09:15–09:25 限价挂单指令（基准高点锚定: ${p.anchorHigh.toFixed(2)}）：`);
+
+    if (p.nextBuy) {
+      lines.push(
+        `      [买单] 挂 L${p.nextBuy.tier} 限价买入: ${p.nextBuy.price.toFixed(2)} 元 × ${p.nextBuy.shares} 股 (需 ${(p.nextBuy.amount / 10000).toFixed(2)}万 | ${p.nextBuy.cashTierLabel})`,
+      );
+      const rem = p.levels
+        .slice(pos.tier, p.maxTier)
+        .map((lv, idx) => `L${pos.tier + idx + 1}=${lv.toFixed(2)}`)
+        .join(' | ');
+      lines.push(`      [全档位预览] ${rem}`);
+    } else {
+      lines.push(`      [买单] ⏸️ 已达当前允许最大层数 (L${pos.tier}/上限L${p.maxTier})，今日不挂买单`);
+    }
+
+    if (p.nextSell) {
+      const keepTxt =
+        p.nextSell.keepShares > 0 ? ` (余 ${p.nextSell.keepShares} 股永久转底仓)` : '';
+      lines.push(
+        `      [卖单] 挂限价卖出(${p.nextSell.modeLabel} +${(p.nextSell.tpRate * 100).toFixed(1)}%): ${p.nextSell.price.toFixed(2)} 元 × ${p.nextSell.sellShares} 股${keepTxt}`,
+      );
+    } else {
+      lines.push('      [卖单] 当前 T 仓空仓，无需挂止盈卖单');
+    }
+  }
+  return lines.join('\n');
+}

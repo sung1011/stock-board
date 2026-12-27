@@ -1,0 +1,78 @@
+import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, STORAGE_KEY } from '../config/defaults';
+import type { PortfolioConfig, StockPosition } from '../types/stock';
+
+export function loadPortfolioConfig(): PortfolioConfig {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return structuredClone(DEFAULT_PORTFOLIO);
+    const parsed = JSON.parse(raw) as Partial<PortfolioConfig>;
+    if (!Array.isArray(parsed.stocks) || parsed.stocks.length === 0) {
+      return structuredClone(DEFAULT_PORTFOLIO);
+    }
+    const validStocks: StockPosition[] = parsed.stocks
+      .slice(0, MAX_HOLDINGS)
+      .filter((s): s is StockPosition => Boolean(s && typeof s.code === 'string' && /^\d{6}$/.test(s.code)))
+      .map((s) => ({
+        code: s.code,
+        market: s.market === 'sz' || s.market === 'bj' ? s.market : 'sh',
+        name: s.name || s.code,
+        baseShares: Math.max(0, Number(s.baseShares) || 0),
+        unitShares: Math.max(100, Math.round((Number(s.unitShares) || 500) / 100) * 100),
+        tShares: Math.max(0, Number(s.tShares) || 0),
+        tAvgCost: Math.max(0, Number(s.tAvgCost) || 0),
+        tier: ([0, 1, 2, 3, 4].includes(Number(s.tier)) ? Number(s.tier) : 0) as 0 | 1 | 2 | 3 | 4,
+        lockedHigh:
+          s.lockedHigh !== null && s.lockedHigh !== undefined && Number(s.lockedHigh) > 0
+            ? Number(s.lockedHigh)
+            : null,
+      }));
+
+    if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);
+
+    return {
+      sharedCash: Math.max(0, Number(parsed.sharedCash) || DEFAULT_PORTFOLIO.sharedCash),
+      cashFloor: Math.max(0, Number(parsed.cashFloor) || DEFAULT_PORTFOLIO.cashFloor),
+      stocks: validStocks,
+      params: {
+        ...DEFAULT_STRATEGY_PARAMS,
+        ...(parsed.params ?? {}),
+        steps:
+          Array.isArray(parsed.params?.steps) && parsed.params.steps.length === 4
+            ? (parsed.params.steps.map(Number) as [number, number, number, number])
+            : [...DEFAULT_STRATEGY_PARAMS.steps],
+        mults:
+          Array.isArray(parsed.params?.mults) && parsed.params.mults.length === 4
+            ? (parsed.params.mults.map(Number) as [number, number, number, number])
+            : [...DEFAULT_STRATEGY_PARAMS.mults],
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_PORTFOLIO);
+  }
+}
+
+export function savePortfolioConfig(config: PortfolioConfig): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage quota errors in restricted browsers
+  }
+}
+
+export function loadThemePreference(): 'light' | 'dark' {
+  try {
+    const saved = window.localStorage.getItem('s5_theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore
+  }
+  return 'light';
+}
+
+export function saveThemePreference(theme: 'light' | 'dark'): void {
+  try {
+    window.localStorage.setItem('s5_theme', theme);
+  } catch {
+    // ignore
+  }
+}

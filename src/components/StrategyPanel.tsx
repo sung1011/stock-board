@@ -1,0 +1,389 @@
+import { ArrowDownCircle, ArrowUpCircle, ShieldAlert, Trash2 } from 'lucide-react';
+import type { StockAnalysis, StockPosition } from '../types/stock';
+
+interface StrategyPanelProps {
+  analysis: StockAnalysis;
+  canRemove: boolean;
+  onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
+  onQuickFillBuy: (code: string) => void;
+  onQuickFillSell: (code: string) => void;
+  onRemoveStock: (code: string) => void;
+}
+
+export function StrategyPanel({
+  analysis,
+  canRemove,
+  onUpdatePosition,
+  onQuickFillBuy,
+  onQuickFillSell,
+  onRemoveStock,
+}: StrategyPanelProps) {
+  const { position, orderPlan, stats } = analysis;
+  const dyPct = orderPlan.dy * 100;
+  // Gauge scale 0% .. 7.0%
+  const gaugePos = Math.max(2, Math.min(98, (dyPct / 7.0) * 100));
+
+  return (
+    <aside className="strategy-rail" aria-label="S5-Pro 挂单与持仓配置">
+      {/* 1. Today's 09:15-09:25 Order Sheet & Ladder */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">今日 B/S 挂单指令</h2>
+          <span className="badge badge-neutral mono">锚点 {orderPlan.anchorHigh.toFixed(2)}</span>
+        </div>
+
+        <div className="card-body">
+          {/* Regime Flags */}
+          <div className="status-grid-2">
+            <div className="stat-tile">
+              <div className="stat-tile-label">MA60 熊市熔断</div>
+              <div className="stat-tile-val">
+                {orderPlan.isBearMa60 ? (
+                  <span className="up">开启 · 步长×{orderPlan.stepMult}</span>
+                ) : (
+                  <span className="down">关闭 · 步长×1.0</span>
+                )}
+              </div>
+            </div>
+            <div className="stat-tile">
+              <div className="stat-tile-label">DY≥4% 估值门控</div>
+              <div className="stat-tile-val">
+                {orderPlan.maxTier === 4 ? (
+                  <span className="down">允许 L1 ~ L4</span>
+                ) : (
+                  <span style={{ color: 'var(--r4-sell-color)' }}>高估 · 仅 L1~L2</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Buy Order Box */}
+          {orderPlan.nextBuy ? (
+            <div className="order-action-box buy-box">
+              <div className="order-action-title">
+                <span style={{ color: 'var(--buy-color)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <ArrowDownCircle size={14} />
+                  限价买单 B-L{orderPlan.nextBuy.tier}
+                </span>
+                <span className="mono" style={{ color: 'var(--buy-color)' }}>
+                  {orderPlan.nextBuy.triggered
+                    ? '已触及买点!'
+                    : `距现价 -${(orderPlan.nextBuy.distancePct * 100).toFixed(2)}%`}
+                </span>
+              </div>
+              <div className="order-action-detail mono">
+                <strong>{orderPlan.nextBuy.price.toFixed(2)} 元</strong> × {orderPlan.nextBuy.shares} 股 · 需{' '}
+                {(orderPlan.nextBuy.amount / 10000).toFixed(2)} 万
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginTop: 2,
+                }}
+              >
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  来源：{orderPlan.nextBuy.cashTierLabel}
+                </span>
+                <button
+                  id="btn-quick-buy"
+                  type="button"
+                  className="btn btn-sm btn-buy"
+                  onClick={() => onQuickFillBuy(position.code)}
+                >
+                  记一笔 L{orderPlan.nextBuy.tier} 成交
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="diag-box">
+              已达当前允许最大层数 (L{position.tier} / 上限 L{orderPlan.maxTier})，暂不挂买单。
+            </div>
+          )}
+
+          {/* Active Sell Order Box */}
+          {orderPlan.nextSell ? (
+            <div className="order-action-box sell-box">
+              <div className="order-action-title">
+                <span style={{ color: 'var(--sell-color)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <ArrowUpCircle size={14} />
+                  止盈卖单 S (+{(orderPlan.nextSell.tpRate * 100).toFixed(1)}%)
+                </span>
+                <span className="mono" style={{ color: 'var(--sell-color)' }}>
+                  {orderPlan.nextSell.triggered
+                    ? '已触及卖点!'
+                    : `距现价 +${(orderPlan.nextSell.distancePct * 100).toFixed(2)}%`}
+                </span>
+              </div>
+              <div className="order-action-detail mono">
+                <strong>{orderPlan.nextSell.price.toFixed(2)} 元</strong> × {orderPlan.nextSell.sellShares} 股（
+                {orderPlan.nextSell.modeLabel}
+                {orderPlan.nextSell.keepShares > 0 ? `，留 ${orderPlan.nextSell.keepShares} 股转底仓` : ''}）
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginTop: 2,
+                }}
+              >
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  T仓均价 {position.tAvgCost.toFixed(2)} · {position.tShares} 股
+                </span>
+                <button
+                  id="btn-quick-sell"
+                  type="button"
+                  className="btn btn-sm btn-sell"
+                  onClick={() => onQuickFillSell(position.code)}
+                >
+                  记一笔止盈复位
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="diag-box" style={{ color: 'var(--text-muted)' }}>
+              当前机动 T 仓空仓，无需挂止盈卖单。
+            </div>
+          )}
+
+          {/* Full 4-Tier Ladder Preview */}
+          <div>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--text-muted)',
+                fontWeight: 600,
+                marginBottom: 6,
+                display: 'flex',
+                justifyContent: 'space-between',
+              }}
+            >
+              <span>四阶宽漏斗档位预览</span>
+              <span className="mono">历史成T 浅{stats.shallowTCount}/深{stats.deepTCount}</span>
+            </div>
+            <div className="ladder-table mono">
+              {orderPlan.levels.map((lv, idx) => {
+                const lvNum = idx + 1;
+                const filled = idx < position.tier;
+                const blocked = lvNum > orderPlan.maxTier;
+                const isNext = idx === position.tier && !blocked;
+                const mult = [1, 1, 2, 3][idx];
+                const sh = position.unitShares * mult;
+                const diffPct = orderPlan.lastPrice > 0 ? ((lv - orderPlan.lastPrice) / orderPlan.lastPrice) * 100 : 0;
+
+                return (
+                  <div
+                    key={lvNum}
+                    className={`ladder-row ${isNext ? 'next-active' : ''} ${filled ? 'filled' : ''} ${blocked ? 'blocked' : ''}`}
+                  >
+                    <strong style={{ color: isNext ? 'var(--buy-color)' : undefined }}>L{lvNum}</strong>
+                    <span style={{ fontWeight: 600 }}>{lv.toFixed(2)}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {sh}股 ({mult}格)
+                    </span>
+                    <span style={{ color: blocked ? 'var(--text-faint)' : diffPct >= 0 ? 'var(--buy-color)' : 'var(--text-secondary)' }}>
+                      {filled ? '已买' : blocked ? '禁用' : `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. R4 Dividend Yield Cycle & R3 Reference */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">R4 股息率周期 · R3 参考</h2>
+          <span className="badge badge-r4-buy mono">TTM {dyPct.toFixed(2)}%</span>
+        </div>
+        <div className="card-body">
+          <div className="dy-gauge">
+            <div className="dy-track">
+              <div className="dy-marker" style={{ left: `${gaugePos}%` }} title={`当前 DY ${dyPct.toFixed(2)}%`} />
+            </div>
+            <div className="dy-ticks mono">
+              <span>0%</span>
+              <span style={{ color: 'var(--r4-sell-color)' }}>3.2% 减仓</span>
+              <span>4.0% 门控</span>
+              <span style={{ color: 'var(--r4-buy-color)' }}>5.0% 黄金坑</span>
+              <span>7%</span>
+            </div>
+          </div>
+
+          <div
+            className={`diag-box ${
+              orderPlan.r4Zone === 'golden_pit'
+                ? 'r4-buy'
+                : orderPlan.r4Zone === 'overheated'
+                  ? 'r4-sell'
+                  : ''
+            }`}
+          >
+            <strong>[R4 股息率周期]</strong> {orderPlan.r4Summary}
+          </div>
+
+          <div className="diag-box">
+            <strong>[R3 双滤网参考]</strong> {orderPlan.r3Summary}
+          </div>
+
+          <div className="diag-box" style={{ fontSize: 11.5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600, marginBottom: 4 }}>
+              <ShieldAlert size={13} />
+              14:55 尾盘确认均线（早盘严禁挂止损）
+            </div>
+            <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+              <span>MA20 {orderPlan.ma20Display?.toFixed(2) ?? '--'}</span>
+              <span>MA60 {orderPlan.ma60Display?.toFixed(2) ?? '--'}</span>
+              <span>MA120 {orderPlan.ma120Display?.toFixed(2) ?? '--'}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Editable Current Holding Parameters */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">实盘持仓配置 ({position.code})</h2>
+          <button
+            id="btn-remove-stock"
+            type="button"
+            className="btn btn-sm"
+            disabled={!canRemove}
+            onClick={() => onRemoveStock(position.code)}
+            title={canRemove ? '移出持仓' : '至少保留 1 只股票'}
+          >
+            <Trash2 size={13} />
+            移除
+          </button>
+        </div>
+
+        <div className="card-body">
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="inp-base-shares">核心底仓（股）</label>
+              <input
+                id="inp-base-shares"
+                type="number"
+                step={100}
+                min={0}
+                className="input"
+                value={position.baseShares}
+                onChange={(e) =>
+                  onUpdatePosition(position.code, { baseShares: Math.max(0, Number(e.target.value) || 0) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-unit-shares">标准单格（股/格）</label>
+              <input
+                id="inp-unit-shares"
+                type="number"
+                step={100}
+                min={100}
+                className="input"
+                value={position.unitShares}
+                onChange={(e) =>
+                  onUpdatePosition(position.code, {
+                    unitShares: Math.max(100, Number(e.target.value) || 100),
+                  })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-t-shares">机动 T 仓（股）</label>
+              <input
+                id="inp-t-shares"
+                type="number"
+                step={100}
+                min={0}
+                className="input"
+                value={position.tShares}
+                onChange={(e) =>
+                  onUpdatePosition(position.code, { tShares: Math.max(0, Number(e.target.value) || 0) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-t-cost">T 仓均价（元）</label>
+              <input
+                id="inp-t-cost"
+                type="number"
+                step={0.01}
+                min={0}
+                className="input"
+                value={position.tAvgCost || ''}
+                placeholder="0.00"
+                onChange={(e) =>
+                  onUpdatePosition(position.code, { tAvgCost: Math.max(0, Number(e.target.value) || 0) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-tier">已触发层数</label>
+              <select
+                id="inp-tier"
+                className="input"
+                value={position.tier}
+                onChange={(e) =>
+                  onUpdatePosition(position.code, {
+                    tier: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
+                  })
+                }
+              >
+                <option value={0}>0 · 空仓待买 L1</option>
+                <option value={1}>1 · 已成交 L1</option>
+                <option value={2}>2 · 已成交 L2</option>
+                <option value={3}>3 · 已成交 L3</option>
+                <option value={4}>4 · 已成交 L4</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="inp-locked-high">锁定高点（空=自动60日）</label>
+              <input
+                id="inp-locked-high"
+                type="number"
+                step={0.01}
+                min={0}
+                className="input"
+                value={position.lockedHigh ?? ''}
+                placeholder={`自动 ${orderPlan.high60d.toFixed(2)}`}
+                onChange={(e) => {
+                  const val = e.target.value.trim();
+                  onUpdatePosition(position.code, {
+                    lockedHigh: val === '' ? null : Math.max(0.01, Number(val) || 0),
+                  });
+                }}
+              />
+            </div>
+          </div>
+
+          <div
+            className="mono"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: 11.5,
+              color: 'var(--text-muted)',
+              paddingTop: 4,
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+          >
+            <span>底仓市值 {(orderPlan.baseMarketValue / 10000).toFixed(2)}万</span>
+            <span>占总资产 {(orderPlan.baseWeightPct * 100).toFixed(1)}%</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}

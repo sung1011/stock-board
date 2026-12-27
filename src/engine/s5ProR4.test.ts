@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
+import {
+  buildLadderLevels,
+  calcRollingTtmDividend,
+  computeLiveOrderPlan,
+  enrichDailyBars,
+  mapDailyMarkersToWeekly,
+  simulateS5ProR4,
+} from './s5ProR4';
+import type { DailyBar, DividendRecord, LiveQuote, RawKlineBar, StockPosition } from '../types/stock';
+
+function makeDailySeries(prices: number[], startDate = '2025-01-02', divByIndex: Record<number, number> = {}): DailyBar[] {
+  const start = Date.UTC(
+    Number(startDate.slice(0, 4)),
+    Number(startDate.slice(5, 7)) - 1,
+    Number(startDate.slice(8, 10)),
+  );
+  return prices.map((p, idx) => {
+    const dt = new Date(start + idx * 86400000).toISOString().slice(0, 10);
+    return {
+      time: dt,
+      open: p,
+      high: p * 1.01,
+      low: p * 0.99,
+      close: p,
+      volume: 100000,
+      rawOpen: p,
+      rawHigh: p * 1.01,
+      rawLow: p * 0.99,
+      rawClose: p,
+      div: divByIndex[idx] ?? 0,
+    };
+  });
+}
+
+describe('S5-Pro × R4 Strategy Engine', () => {
+  it('computes exact Ping An and CMB 2026-12-25 TTM dividend and ladder levels matching Untitled0.ipynb Cell 10', () => {
+    const paDivs: DividendRecord[] = [
+      { exDate: '2026-09-10', cashPerShare: 0.98 },
+      { exDate: '2026-06-10', cashPerShare: 1.75 },
+      { exDate: '2025-10-24', cashPerShare: 0.95 },
+    ];
+    const paTtm = calcRollingTtmDividend('2026-12-25', paDivs);
+    expect(paTtm).toBeCloseTo(2.73, 3);
+    expect((paTtm / 54.93) * 100).toBeCloseTo(4.97, 2);
+
+    // Anchor 56.57 -> L1=54.31, L2=50.78, L3=45.95, L4=39.98 (exact match with Cell 10!)
+    const paLevels = buildLadderLevels(56.57, DEFAULT_STRATEGY_PARAMS.steps, 1.0);
+    expect(paLevels[0]).toBeCloseTo(54.31, 2);
+    expect(paLevels[1]).toBeCloseTo(50.78, 2);
+    expect(paLevels[2]).toBeCloseTo(45.95, 2);
+    expect(paLevels[3]).toBeCloseTo(39.98, 2);
+
+    // CMB Anchor 44.25 -> L1=42.48, L2=39.72, L3=35.95, L4=31.27 (exact match with Cell 10!)
+    const cmbLevels = buildLadderLevels(44.25, DEFAULT_STRATEGY_PARAMS.steps, 1.0);
+    expect(cmbLevels[0]).toBeCloseTo(42.48, 2);
+    expect(cmbLevels[1]).toBeCloseTo(39.72, 2);
+    expect(cmbLevels[2]).toBeCloseTo(35.95, 2);
+    expect(cmbLevels[3]).toBeCloseTo(31.27, 2);
+  });
+
+  it('triggers MA60 bear circuit breaker (1.5x steps) and DY < 4% L2 cap correctly', () => {
+    // 80 days rising then 50 days steadily falling -> adj_close < MA60 and MA60 falling
+    const prices: number[] = [];
+    for (let i = 0; i < 80; i++) prices.push(50 + i * 0.25);
+    for (let i = 0; i < 50; i++) prices.push(70 - i * 0.5);
+
+    const divs: DividendRecord[] = [{ exDate: '2025-04-01', cashPerShare: 1.0 }]; // DY ~ 2.2% < 4%
+    const bars = enrichDailyBars(makeDailySeries(prices), divs);
+    const last = bars[bars.length - 1];
+    expect(last.isBearMa60).toBe(true);
+
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: last.rawClose,
+      prevClose: last.rawClose,
+      open: last.rawClose,
+      high: last.rawHigh,
+      low: last.rawLow,
+      volume: 100000,
+      amountWan: 50000,
+      change: 0,
+      changePct: 0,
+      turnoverRate: 0.5,
+      peTtm: 10,
+      pb: 0.95,
+      dyTtm: 2.2,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 50,
+      limitDown: 40,
+      volRatio: 1,
+      high52w: 70,
+      low52w: 40,
+      timestamp: '2025-05-12 15:00:00',
+      tradeDate: last.time,
+    };
+
+    const plan = computeLiveOrderPlan(
+      bars,
+      quote,
+      DEFAULT_PORTFOLIO.stocks[0],
+      DEFAULT_STRATEGY_PARAMS,
+      407300,
+      200000,
+      715400,
+    );
+
+    expect(plan.isBearMa60).toBe(true);
+    expect(plan.stepMult).toBe(1.5);
+    expect(plan.maxTier).toBe(2); // DY < 4% disables L3/L4
+    expect(plan.r4Zone).toBe('overheated'); // DY < 3.2%
+  });
+
+  it('enforces cash floor protection on deep T take-profit (卖三留一 vs 100%全卖回血)', () => {
+    const prices = Array.from({ length: 130 }, () => 50);
+    const divs: DividendRecord[] = [{ exDate: '2025-04-01', cashPerShare: 2.6 }]; // DY = 5.2% -> golden pit
+    const bars = enrichDailyBars(makeDailySeries(prices), divs);
+    const last = bars[bars.length - 1];
+
+    const deepPos: StockPosition = {
+      ...DEFAULT_PORTFOLIO.stocks[0],
+      tShares: 2000,
+      tAvgCost: 48.0,
+      tier: 3,
+    };
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 50.5,
+      prevClose: 50,
+      open: 50,
+      high: 50.6,
+      low: 49.9,
+      volume: 100000,
+      amountWan: 50000,
+      change: 0.5,
+      changePct: 1,
+      turnoverRate: 0.5,
+      peTtm: 10,
+      pb: 0.9,
+      dyTtm: 5.2,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 55,
+      limitDown: 45,
+      volRatio: 1,
+      high52w: 55,
+      low52w: 45,
+      timestamp: '2025-05-12 15:00:00',
+      tradeDate: last.time,
+    };
+
+    // Above 200k cash floor -> 卖三留一 (+5% => 50.40, sell 1500, keep 500)
+    const normalPlan = computeLiveOrderPlan(bars, quote, deepPos, DEFAULT_STRATEGY_PARAMS, 250000, 200000, 700000);
+    expect(normalPlan.nextSell?.price).toBeCloseTo(50.4, 2);
+    expect(normalPlan.nextSell?.sellShares).toBe(1500);
+    expect(normalPlan.nextSell?.keepShares).toBe(500);
+    expect(normalPlan.nextSell?.triggered).toBe(true);
+    expect(normalPlan.r4Zone).toBe('golden_pit');
+
+    // Below 200k cash floor -> 100% 全卖复位 (sell 2000, keep 0)
+    const lowCashPlan = computeLiveOrderPlan(bars, quote, deepPos, DEFAULT_STRATEGY_PARAMS, 150000, 200000, 700000);
+    expect(lowCashPlan.nextSell?.sellShares).toBe(2000);
+    expect(lowCashPlan.nextSell?.keepShares).toBe(0);
+    expect(lowCashPlan.nextSell?.modeLabel).toBe('100%全卖复位');
+  });
+
+  it('generates S5-Pro B/S markers across a dip-and-rebound cycle and maps them onto weekly bars', () => {
+    const prices: number[] = [];
+    for (let i = 0; i < 70; i++) prices.push(50);
+    // Drop 5% to trigger L1 (~48), then rebound +6% to trigger S (+4% TP)
+    prices.push(49, 47.5, 47.2, 48.5, 50.8, 51.2);
+
+    const divs: DividendRecord[] = [{ exDate: '2025-01-15', cashPerShare: 2.3 }]; // DY ~ 4.6%
+    const bars = enrichDailyBars(makeDailySeries(prices), divs);
+    const { markers, stats } = simulateS5ProR4(
+      bars,
+      DEFAULT_PORTFOLIO.stocks[0],
+      DEFAULT_STRATEGY_PARAMS,
+      407300,
+      200000,
+      2,
+    );
+
+    expect(markers.some((m) => m.kind === 'B_S5' && m.tier === 1)).toBe(true);
+    expect(markers.some((m) => m.kind === 'S_S5')).toBe(true);
+    expect(stats.shallowTCount).toBeGreaterThanOrEqual(1);
+
+    const weeklyBars: RawKlineBar[] = bars.filter((_, idx) => idx % 5 === 4 || idx === bars.length - 1);
+    const mapped = mapDailyMarkersToWeekly(markers, weeklyBars);
+    expect(mapped.length).toBe(markers.length);
+    for (const wm of mapped) {
+      expect(weeklyBars.some((wb) => wb.time === wm.time)).toBe(true);
+    }
+  });
+});
