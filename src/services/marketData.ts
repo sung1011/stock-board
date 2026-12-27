@@ -414,27 +414,46 @@ export function fetchChina10yYieldJsonp(): Promise<BondYieldPoint[]> {
 
 /**
  * Fallback dividend inference if Eastmoney JSONP is unavailable:
- * In Tencent's additive QFQ adjustment, (rawClose - qfqClose) drops by the cash dividend on each ex-date.
+ * Requires genuine return divergence between QFQ and RAW bars so multiplicative stock-split
+ * regions (e.g. 2-for-1 bonus share issues) never generate false daily dividend entries.
  */
 function inferDividendsFromRawAndQfq(rawBars: RawKlineBar[], qfqBars: RawKlineBar[]): DividendRecord[] {
   const qfqMap = new Map(qfqBars.map((b) => [b.time, b]));
   const inferred: DividendRecord[] = [];
-  let prevDiff: number | null = null;
+  let prevRaw: RawKlineBar | null = null;
+  let prevQfq: RawKlineBar | null = null;
+
   for (const raw of rawBars) {
     const qfq = qfqMap.get(raw.time);
     if (!qfq) continue;
-    const diff = raw.close - qfq.close;
-    if (prevDiff !== null) {
-      const jump = prevDiff - diff;
-      if (jump > 0.03 && jump < raw.close * 0.25) {
-        inferred.push({
-          exDate: raw.time,
-          cashPerShare: Number(jump.toFixed(4)),
-          planText: '自动推算除息',
-        });
+
+    if (prevRaw && prevQfq && prevRaw.close > 0 && prevQfq.close > 0) {
+      const rawRet = raw.close / prevRaw.close - 1;
+      const qfqRet = qfq.close / prevQfq.close - 1;
+      // On a true cash ex-dividend day (no split): qfqRet exceeds rawRet by ~div/prevRaw (>0.35%)
+      // while rawRet stays within normal single-day range (>-22%, excluding 2-for-1 stock splits).
+      const retDivergence = qfqRet - rawRet;
+      if (retDivergence > 0.0035 && retDivergence < 0.2 && rawRet > -0.22) {
+        const prevDiff = prevRaw.close - prevQfq.close;
+        const curDiff = raw.close - qfq.close;
+        const additiveJump = prevDiff - curDiff;
+        const impliedFromRet = prevRaw.close * retDivergence;
+        const estDiv =
+          additiveJump > 0.03 && additiveJump < prevRaw.close * 0.2
+            ? additiveJump
+            : impliedFromRet;
+        if (estDiv > 0.03 && estDiv < prevRaw.close * 0.2) {
+          inferred.push({
+            exDate: raw.time,
+            cashPerShare: Number(estDiv.toFixed(4)),
+            planText: '自动推算除息',
+          });
+        }
       }
     }
-    prevDiff = diff;
+
+    prevRaw = raw;
+    prevQfq = qfq;
   }
   return inferred;
 }
@@ -672,6 +691,23 @@ export async function fetchExtendedDailyBars(
     return currentBars;
   }
 
+  const divByDate = new Map<string, number>();
+  let oldestExplicitDivDate = '';
+  for (const d of dividends) {
+    if (!d.exDate || d.cashPerShare <= 0) continue;
+    divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
+    if (!oldestExplicitDivDate || d.exDate < oldestExplicitDivDate) {
+      oldestExplicitDivDate = d.exDate;
+    }
+  }
+
+  const sanitizeDivs = (bars: DailyBar[]): DailyBar[] => {
+    if (divByDate.size === 0) return bars;
+    return bars.map((b) =>
+      b.time >= oldestExplicitDivDate ? { ...b, div: divByDate.get(b.time) ?? 0 } : b,
+    );
+  };
+
   const cached = extendedDailyCache.get(symbol);
   if (
     cached &&
@@ -679,8 +715,8 @@ export async function fetchExtendedDailyBars(
     cached[0].time <= neededEarliest &&
     isQfqAlignedWithCurrent(cached, currentBars)
   ) {
-    // Re-sync tail with latest live currentBars
-    const olderOnly = cached.filter((b) => b.time < currentBars[0].time);
+    // Re-sync tail with latest live currentBars & official dividend stamps
+    const olderOnly = sanitizeDivs(cached.filter((b) => b.time < currentBars[0].time));
     return [...olderOnly, ...currentBars];
   }
 
@@ -688,20 +724,15 @@ export async function fetchExtendedDailyBars(
   let merged = [...currentBars];
   if (persisted && isQfqAlignedWithCurrent(persisted, currentBars)) {
     if (persisted[0].time <= neededEarliest) {
-      const olderOnly = persisted.filter((b) => b.time < currentBars[0].time);
+      const olderOnly = sanitizeDivs(persisted.filter((b) => b.time < currentBars[0].time));
       const synced = [...olderOnly, ...currentBars];
       extendedDailyCache.set(symbol, synced);
       return synced;
     }
     if (persisted[0].time < merged[0].time) {
-      const olderOnly = persisted.filter((b) => b.time < merged[0].time);
+      const olderOnly = sanitizeDivs(persisted.filter((b) => b.time < merged[0].time));
       merged = [...olderOnly, ...merged];
     }
-  }
-
-  const divByDate = new Map<string, number>();
-  for (const d of dividends) {
-    divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
   }
 
   // Backward 640-day chunks (default 2 rounds ≈ 5Y; up to 5 rounds ≈ 10+ years for rolling audit)
@@ -719,11 +750,16 @@ export async function fetchExtendedDailyBars(
       ]);
       if (rawOlder.length === 0 || qfqOlder.length === 0) break;
 
-      // Supplement missing early dividends if Eastmoney JSONP didn't cover far back
-      const inferred = inferDividendsFromRawAndQfq(rawOlder, qfqOlder);
-      for (const inf of inferred) {
-        if (!divByDate.has(inf.exDate)) {
-          divByDate.set(inf.exDate, inf.cashPerShare);
+      // Only supplement inferred dividends for dates older than official Eastmoney records
+      if (divByDate.size === 0 || chunkStart < oldestExplicitDivDate) {
+        const inferred = inferDividendsFromRawAndQfq(rawOlder, qfqOlder);
+        for (const inf of inferred) {
+          if (
+            !divByDate.has(inf.exDate) &&
+            (divByDate.size === 0 || inf.exDate < oldestExplicitDivDate)
+          ) {
+            divByDate.set(inf.exDate, inf.cashPerShare);
+          }
         }
       }
 

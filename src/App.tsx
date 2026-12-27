@@ -207,6 +207,7 @@ export function App() {
     code: string;
     startDate: string;
     endDate: string | null;
+    initialTab?: 'single' | 'rolling' | 'portfolio' | 'exdiv';
   } | null>(null);
   const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -732,7 +733,11 @@ export function App() {
   }, []);
 
   const handleOpenBacktest = useCallback(
-    (targetCode?: string, explicitStartDate?: string) => {
+    (
+      targetCode?: string,
+      explicitStartDate?: string,
+      initialTab: 'single' | 'rolling' | 'portfolio' | 'exdiv' = 'single',
+    ) => {
       const code = targetCode ?? selectedAnalysis?.position.code ?? activeSelectedCode;
       const targetAnalysis = analyses[code];
       const targetBundle = bundles[code];
@@ -764,7 +769,7 @@ export function App() {
       const nextRange: PersistedBacktestRange = { startDate, endDate };
       setSavedBacktestRange(nextRange);
       saveBacktestRange(nextRange);
-      setBacktestTarget({ code, startDate, endDate });
+      setBacktestTarget({ code, startDate, endDate, initialTab });
     },
     [selectedAnalysis, activeSelectedCode, analyses, bundles, savedBacktestRange, notify],
   );
@@ -1564,6 +1569,7 @@ export function App() {
                 onQuickFillBuy={handleQuickFillBuy}
                 onQuickFillSell={handleQuickFillSell}
                 onOpenExDivAdjust={(code) => setExDivModalCode(code)}
+                onOpenExDivStats={(code) => handleOpenBacktest(code, undefined, 'exdiv')}
                 onRemoveStock={handleRemoveStock}
               />
             </ErrorBoundary>
@@ -1666,6 +1672,7 @@ export function App() {
               stockCount={config.stocks.length}
               initialStartDate={backtestTarget.startDate}
               initialEndDate={backtestTarget.endDate}
+              initialTab={backtestTarget.initialTab}
               onRangeChange={handleBacktestRangeChange}
               onClose={() => setBacktestTarget(null)}
             />

@@ -9,6 +9,7 @@ interface StrategyPanelProps {
   onQuickFillBuy: (code: string) => void;
   onQuickFillSell: (code: string) => void;
   onOpenExDivAdjust: (code: string) => void;
+  onOpenExDivStats?: (code: string) => void;
   onRemoveStock: (code: string) => void;
 }
 
@@ -20,6 +21,7 @@ export function StrategyPanel({
   onQuickFillBuy,
   onQuickFillSell,
   onOpenExDivAdjust,
+  onOpenExDivStats,
   onRemoveStock,
 }: StrategyPanelProps) {
   const { position, orderPlan, stats } = analysis;
@@ -235,9 +237,23 @@ export function StrategyPanel({
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">R4-Reserve 股息率周期 · R3</h2>
-          <span className="badge badge-r4-buy mono">
-            {orderPlan.usingExpectedDiv ? '预期' : '干净DY'} {dyPct.toFixed(2)}%
-          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {onOpenExDivStats && (
+              <button
+                id="btn-open-exdiv-stats"
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onOpenExDivStats(position.code)}
+                title="查看该股近 10 年除息后填权/贴权规律统计与铁律 4 建议"
+              >
+                <CalendarClock size={12} />
+                填权统计
+              </button>
+            )}
+            <span className="badge badge-r4-buy mono">
+              {orderPlan.usingExpectedDiv ? '预期' : '干净DY'} {dyPct.toFixed(2)}%
+            </span>
+          </div>
         </div>
         <div className="card-body">
           <div className="dy-gauge">

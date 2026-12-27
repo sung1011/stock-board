@@ -7,6 +7,7 @@ import {
   type BacktestOptions,
   type BacktestTradeKind,
 } from '../engine/backtest';
+import { analyzeExDividendHistory } from '../engine/exDivAnalysis';
 import {
   runPortfolioBacktest,
   type PortfolioBacktestStockInput,
@@ -20,8 +21,11 @@ import type {
   StockMarketBundle,
   StrategyParams,
 } from '../types/stock';
+import { ExDivFillPanel } from './ExDivFillPanel';
 import { PortfolioBacktestPanel } from './PortfolioBacktestPanel';
 import { RollingAuditPanel } from './RollingAuditPanel';
+
+export type BacktestModalTab = 'single' | 'rolling' | 'portfolio' | 'exdiv';
 
 interface BacktestModalProps {
   analysis: StockAnalysis;
@@ -34,6 +38,7 @@ interface BacktestModalProps {
   stockCount: number;
   initialStartDate: string;
   initialEndDate: string | null;
+  initialTab?: BacktestModalTab;
   onRangeChange: (startDate: string, endDate: string | null) => void;
   onClose: () => void;
 }
@@ -303,10 +308,11 @@ export function BacktestModal({
   stockCount,
   initialStartDate,
   initialEndDate,
+  initialTab = 'single',
   onRangeChange,
   onClose,
 }: BacktestModalProps) {
-  const [activeTab, setActiveTab] = useState<'single' | 'rolling' | 'portfolio'>('single');
+  const [activeTab, setActiveTab] = useState<BacktestModalTab>(initialTab);
   const [rollingWindowYears, setRollingWindowYears] = useState<RollingWindowYears>(3);
   const [rollingStepDays, setRollingStepDays] = useState<number>(20);
   const [startDate, setStartDate] = useState<string>(initialStartDate);
@@ -336,9 +342,10 @@ export function BacktestModal({
   const earliestBarDate = activeBars[0]?.time ?? '';
   const latestBarDate = activeBars[activeBars.length - 1]?.time ?? analysis.orderPlan.lastDate;
 
-  // In Rolling Audit tab, target ~10+ years of daily bars (2015-01-01 onward) for full bull/bear cycle coverage
-  const backfillTargetDate = activeTab === 'rolling' ? '2015-01-01' : startDate;
-  const backfillMaxRounds = activeTab === 'rolling' || startDate < '2021-01-01' ? 5 : 2;
+  // In Rolling Audit & Ex-Div Fill tabs, target ~10+ years of daily bars (2015-01-01 onward)
+  const needsTenYearBars = activeTab === 'rolling' || activeTab === 'exdiv';
+  const backfillTargetDate = needsTenYearBars ? '2015-01-01' : startDate;
+  const backfillMaxRounds = needsTenYearBars || startDate < '2021-01-01' ? 5 : 2;
 
   const neededEarliest = useMemo(() => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(backfillTargetDate)) return '';
@@ -573,6 +580,16 @@ export function BacktestModal({
     params,
   ]);
 
+  const exDivSummary = useMemo(() => {
+    if (activeTab !== 'exdiv') return null;
+    return analyzeExDividendHistory(
+      analysis.position.code,
+      analysis.position.name,
+      activeBars,
+      bundle.dividends,
+    );
+  }, [activeTab, analysis.position.code, analysis.position.name, activeBars, bundle.dividends]);
+
   const filteredTrades = useMemo(() => {
     if (!result) return [];
     switch (tradeFilter) {
@@ -635,6 +652,13 @@ export function BacktestModal({
     setActiveTab('single');
   };
 
+  const handleDrillDownExDate = (exDate: string) => {
+    setStartDate(exDate);
+    setEndDate(null);
+    onRangeChange(exDate, null);
+    setActiveTab('single');
+  };
+
   const handlePortfolioQuickRange = (years: 1 | 3 | 5 | 'all') => {
     let nextStart = '2016-01-01';
     if (years !== 'all' && /^\d{4}-\d{2}-\d{2}$/.test(latestBarDate)) {
@@ -659,7 +683,7 @@ export function BacktestModal({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="回测买点、全历史滚动体检与组合联合回测"
+        aria-label="回测买点、滚动体检、组合联合与除息填权统计"
       >
         {/* Header with Mode Switcher & Inline Editable Start / End Dates */}
         <div className="panel-header">
@@ -687,7 +711,7 @@ export function BacktestModal({
                 className={`seg-btn ${activeTab === 'single' ? 'active' : ''}`}
                 onClick={() => setActiveTab('single')}
               >
-                单区间回测
+                单区间
               </button>
               <button
                 id="tab-bt-rolling"
@@ -697,7 +721,7 @@ export function BacktestModal({
                 className={`seg-btn ${activeTab === 'rolling' ? 'active' : ''}`}
                 onClick={() => setActiveTab('rolling')}
               >
-                全历史滚动体检
+                滚动体检
               </button>
               <button
                 id="tab-bt-portfolio"
@@ -707,7 +731,17 @@ export function BacktestModal({
                 className={`seg-btn ${activeTab === 'portfolio' ? 'active' : ''}`}
                 onClick={() => setActiveTab('portfolio')}
               >
-                组合联合回测
+                组合联合
+              </button>
+              <button
+                id="tab-bt-exdiv"
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'exdiv'}
+                className={`seg-btn ${activeTab === 'exdiv' ? 'active' : ''}`}
+                onClick={() => setActiveTab('exdiv')}
+              >
+                除息填权
               </button>
             </div>
 
@@ -755,7 +789,7 @@ export function BacktestModal({
             {isBackfilling && (
               <span className="badge badge-sell-soft" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <RefreshCw size={11} className="spin" />
-                {activeTab === 'rolling'
+                {needsTenYearBars
                   ? '正在补拉近10年历史日线...'
                   : activeTab === 'portfolio'
                     ? '正在补拉全组合历史日线...'
@@ -770,7 +804,7 @@ export function BacktestModal({
 
         <div className="modal-body bt-modal-body">
           {/* Editable Simulation Parameters Bar (Shared by Single Range & Rolling Audit) */}
-          {activeTab !== 'portfolio' && (
+          {(activeTab === 'single' || activeTab === 'rolling') && (
             <div className="bt-params-bar">
               <label className="bt-param-field">
                 <span>初始底仓(股)</span>
@@ -843,7 +877,15 @@ export function BacktestModal({
             </div>
           )}
 
-          {activeTab === 'portfolio' ? (
+          {activeTab === 'exdiv' ? (
+            <ExDivFillPanel
+              summary={exDivSummary}
+              isBackfilling={isSingleBackfilling}
+              earliestBarDate={earliestBarDate}
+              latestBarDate={latestBarDate}
+              onDrillDownExDate={handleDrillDownExDate}
+            />
+          ) : activeTab === 'portfolio' ? (
             <PortfolioBacktestPanel
               result={portfolioResult}
               positions={portfolioAnalyses.map((a) => a.position)}

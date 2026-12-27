@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.23',
+    date: '2026-12-27',
+    summary: '回测新增「除息填权」规律统计：拉取近10年历次派息与日线，量化填权率、中位用时、D5/D10贴权深度、T-10~T+30轨迹图与铁律4静默等待天数。',
+  },
+  {
     version: 'v1.22',
     date: '2026-12-27',
     summary: '主视图新增「性价比」横向排位雷达：五维雷达叠图、估值温度×股息率象限图、四套打分偏好切换、全持仓排位榜与新增资金智能分配模拟器。',
