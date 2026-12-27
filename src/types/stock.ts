@@ -28,6 +28,12 @@ export interface StockPosition {
   expectedAnnualDiv: number | null;
   /** Number of cash dividends per year (e.g. 2 for Ping An / CMB); null = 365D rolling auto */
   divsPerYear?: number | null;
+  /** Original average cost per share for core base position (RMB); null = use live price as baseline */
+  baseCostPrice?: number | null;
+  /** Cumulative historical cash dividends received before journal tracking (RMB) */
+  priorDivReceived?: number | null;
+  /** Cumulative historical realized T swing P&L before journal tracking (RMB) */
+  priorTPnl?: number | null;
 }
 
 export interface PortfolioConfig {

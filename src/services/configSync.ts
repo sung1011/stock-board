@@ -81,8 +81,22 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
     const stocks: StockPosition[] = [];
     for (const row of obj.s.slice(0, MAX_HOLDINGS)) {
       if (!Array.isArray(row)) continue;
-      const [code, market, name, baseShares, unitShares, tShares, tAvgCost, tier, lockedHigh, expectedAnnualDiv, divsPerYear] =
-        row;
+      const [
+        code,
+        market,
+        name,
+        baseShares,
+        unitShares,
+        tShares,
+        tAvgCost,
+        tier,
+        lockedHigh,
+        expectedAnnualDiv,
+        divsPerYear,
+        baseCostPrice,
+        priorDivReceived,
+        priorTPnl,
+      ] = row;
       if (typeof code !== 'string' || !/^\d{6}$/.test(code)) continue;
       const mkt: StockPosition['market'] = market === 'sz' || market === 'bj' ? market : 'sh';
       stocks.push({
@@ -105,6 +119,23 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
             : [1, 2, 4].includes(Number(divsPerYear))
               ? Number(divsPerYear)
               : null,
+        baseCostPrice:
+          baseCostPrice !== null && baseCostPrice !== undefined && Number(baseCostPrice) > 0
+            ? Number(baseCostPrice)
+            : null,
+        priorDivReceived:
+          priorDivReceived !== null &&
+          priorDivReceived !== undefined &&
+          Number.isFinite(Number(priorDivReceived)) &&
+          Number(priorDivReceived) >= 0
+            ? Number(priorDivReceived)
+            : 0,
+        priorTPnl:
+          priorTPnl !== null &&
+          priorTPnl !== undefined &&
+          Number.isFinite(Number(priorTPnl))
+            ? Number(priorTPnl)
+            : 0,
       });
     }
 
@@ -155,6 +186,23 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
           : [1, 2, 4].includes(Number(s.divsPerYear))
             ? Number(s.divsPerYear)
             : null,
+      baseCostPrice:
+        s.baseCostPrice !== null && s.baseCostPrice !== undefined && Number(s.baseCostPrice) > 0
+          ? Number(s.baseCostPrice)
+          : null,
+      priorDivReceived:
+        s.priorDivReceived !== null &&
+        s.priorDivReceived !== undefined &&
+        Number.isFinite(Number(s.priorDivReceived)) &&
+        Number(s.priorDivReceived) >= 0
+          ? Number(s.priorDivReceived)
+          : 0,
+      priorTPnl:
+        s.priorTPnl !== null &&
+        s.priorTPnl !== undefined &&
+        Number.isFinite(Number(s.priorTPnl))
+          ? Number(s.priorTPnl)
+          : 0,
     }));
 
   if (validStocks.length === 0) {
@@ -211,6 +259,9 @@ export async function encodeSyncToken(
       s.lockedHigh,
       s.expectedAnnualDiv ?? null,
       s.divsPerYear ?? null,
+      s.baseCostPrice ?? null,
+      s.priorDivReceived ?? 0,
+      s.priorTPnl ?? 0,
     ]),
     p: config.params,
     b: backtestRange ? [backtestRange.startDate, backtestRange.endDate] : null,

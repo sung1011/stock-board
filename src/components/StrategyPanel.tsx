@@ -1,27 +1,37 @@
 import { ArrowDownCircle, ArrowUpCircle, CalendarClock, Shield, ShieldAlert, Trash2 } from 'lucide-react';
-import type { PortfolioReserveSummary, StockAnalysis, StockPosition } from '../types/stock';
+import { CostZeroCard } from './CostZeroCard';
+import type {
+  PortfolioReserveSummary,
+  StockAnalysis,
+  StockPosition,
+  TradeJournalEntry,
+} from '../types/stock';
 
 interface StrategyPanelProps {
   analysis: StockAnalysis;
   portfolioReserve: PortfolioReserveSummary;
+  tradeJournal?: TradeJournalEntry[];
   canRemove: boolean;
   onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
   onQuickFillBuy: (code: string) => void;
   onQuickFillSell: (code: string) => void;
   onOpenExDivAdjust: (code: string) => void;
   onOpenExDivStats?: (code: string) => void;
+  onOpenCostZeroModal?: () => void;
   onRemoveStock: (code: string) => void;
 }
 
 export function StrategyPanel({
   analysis,
   portfolioReserve,
+  tradeJournal = [],
   canRemove,
   onUpdatePosition,
   onQuickFillBuy,
   onQuickFillSell,
   onOpenExDivAdjust,
   onOpenExDivStats,
+  onOpenCostZeroModal,
   onRemoveStock,
 }: StrategyPanelProps) {
   const { position, orderPlan, stats } = analysis;
@@ -365,6 +375,14 @@ export function StrategyPanel({
           </div>
         </div>
       </div>
+
+      {/* 2.5. Dividend + Swing-T Cost-to-Zero Progress Anchor */}
+      <CostZeroCard
+        analysis={analysis}
+        tradeJournal={tradeJournal}
+        onUpdatePosition={onUpdatePosition}
+        onOpenFullModal={() => onOpenCostZeroModal?.()}
+      />
 
       {/* 3. Editable Current Holding Parameters */}
       <div className="panel">

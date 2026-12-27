@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.24',
+    date: '2026-12-27',
+    summary: '右侧策略栏新增「含息含 T 成本归零」进度条心态锚：自动叠加台账分红与做 T 盈亏、支持底仓成本一键校准，并提供全组合逐年归零全景曲线。',
+  },
+  {
     version: 'v1.23',
     date: '2026-12-27',
     summary: '回测新增「除息填权」规律统计：拉取近10年历次派息与日线，量化填权率、中位用时、D5/D10贴权深度、T-10~T+30轨迹图与铁律4静默等待天数。',

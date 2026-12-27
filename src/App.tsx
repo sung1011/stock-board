@@ -103,6 +103,9 @@ const BacktestModal = lazy(() =>
 const ScenarioSandboxModal = lazy(() =>
   import('./components/ScenarioSandboxModal').then((m) => ({ default: m.ScenarioSandboxModal })),
 );
+const CostZeroModal = lazy(() =>
+  import('./components/CostZeroModal').then((m) => ({ default: m.CostZeroModal })),
+);
 const SectorBoard = lazy(() =>
   import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
 );
@@ -194,6 +197,7 @@ export function App() {
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [showJournalModal, setShowJournalModal] = useState(false);
   const [showSandboxModal, setShowSandboxModal] = useState(false);
+  const [showCostZeroModal, setShowCostZeroModal] = useState(false);
   const [pendingTradeModal, setPendingTradeModal] = useState<{
     mode: 'buy' | 'sell';
     code: string;
@@ -1564,12 +1568,14 @@ export function App() {
               <StrategyPanel
                 analysis={selectedAnalysis}
                 portfolioReserve={portfolioReserve}
+                tradeJournal={tradeJournal}
                 canRemove={config.stocks.length > MIN_HOLDINGS}
                 onUpdatePosition={handleUpdatePosition}
                 onQuickFillBuy={handleQuickFillBuy}
                 onQuickFillSell={handleQuickFillSell}
                 onOpenExDivAdjust={(code) => setExDivModalCode(code)}
                 onOpenExDivStats={(code) => handleOpenBacktest(code, undefined, 'exdiv')}
+                onOpenCostZeroModal={() => setShowCostZeroModal(true)}
                 onRemoveStock={handleRemoveStock}
               />
             </ErrorBoundary>
@@ -1686,6 +1692,16 @@ export function App() {
               sharedCash={config.sharedCash}
               cashFloor={config.cashFloor}
               onClose={() => setShowSandboxModal(false)}
+            />
+          )}
+
+          {showCostZeroModal && orderedAnalyses.length > 0 && (
+            <CostZeroModal
+              analyses={orderedAnalyses}
+              tradeJournal={tradeJournal}
+              initialFocusCode={activeSelectedCode}
+              onUpdatePosition={handleUpdatePosition}
+              onClose={() => setShowCostZeroModal(false)}
             />
           )}
 

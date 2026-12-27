@@ -55,6 +55,23 @@ export function loadPortfolioConfig(): PortfolioConfig {
               : s.code === '601318' || s.code === '600036'
                 ? 2
                 : null,
+        baseCostPrice:
+          s.baseCostPrice !== null && s.baseCostPrice !== undefined && Number(s.baseCostPrice) > 0
+            ? Number(s.baseCostPrice)
+            : null,
+        priorDivReceived:
+          s.priorDivReceived !== null &&
+          s.priorDivReceived !== undefined &&
+          Number.isFinite(Number(s.priorDivReceived)) &&
+          Number(s.priorDivReceived) >= 0
+            ? Number(s.priorDivReceived)
+            : 0,
+        priorTPnl:
+          s.priorTPnl !== null &&
+          s.priorTPnl !== undefined &&
+          Number.isFinite(Number(s.priorTPnl))
+            ? Number(s.priorTPnl)
+            : 0,
       }));
 
     if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);
