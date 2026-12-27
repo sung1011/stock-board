@@ -49,3 +49,25 @@ export const DEFAULT_PORTFOLIO: PortfolioConfig = {
 export const STORAGE_KEY = 's5_pro_r4_portfolio_v1';
 export const MAX_HOLDINGS = 8;
 export const MIN_HOLDINGS = 1;
+
+/**
+ * Temporarily lock holdings to Ping An (601318) & CMB (600036).
+ * Adding/changing stocks is gated as paid content while this flag is true.
+ */
+export const LOCK_CORE_HOLDINGS = true;
+export const LOCKED_HOLDING_CODES = ['601318', '600036'] as const;
+
+export function enforceCoreHoldings(stocks: PortfolioConfig['stocks']): PortfolioConfig['stocks'] {
+  if (!LOCK_CORE_HOLDINGS) return stocks;
+  const byCode = new Map(stocks.map((s) => [s.code, s]));
+  return DEFAULT_PORTFOLIO.stocks.map((def) => {
+    const saved = byCode.get(def.code);
+    if (!saved) return structuredClone(def);
+    return {
+      ...saved,
+      code: def.code,
+      market: def.market,
+      name: def.name,
+    };
+  });
+}

@@ -1,4 +1,5 @@
-import { ArrowDownCircle, ArrowUpCircle, CalendarClock, Shield, ShieldAlert, Trash2 } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, CalendarClock, Lock, Shield, ShieldAlert, Trash2 } from 'lucide-react';
+import { LOCK_CORE_HOLDINGS } from '../config/defaults';
 import { CostZeroCard } from './CostZeroCard';
 import type {
   PortfolioReserveSummary,
@@ -399,17 +400,29 @@ export function StrategyPanel({
               <CalendarClock size={13} />
               除息调价
             </button>
-            <button
-              id="btn-remove-stock"
-              type="button"
-              className="btn btn-sm"
-              disabled={!canRemove}
-              onClick={() => onRemoveStock(position.code)}
-              title={canRemove ? '移出持仓' : '至少保留 1 只股票'}
-            >
-              <Trash2 size={13} />
-              移除
-            </button>
+            {LOCK_CORE_HOLDINGS ? (
+              <span
+                id="badge-holding-locked"
+                className="badge badge-neutral"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px' }}
+                title="当前已锁定中国平安与招商银行两只核心持仓，暂不开启增删变更"
+              >
+                <Lock size={11} />
+                已锁定
+              </span>
+            ) : (
+              <button
+                id="btn-remove-stock"
+                type="button"
+                className="btn btn-sm"
+                disabled={!canRemove}
+                onClick={() => onRemoveStock(position.code)}
+                title={canRemove ? '移出持仓' : '至少保留 1 只股票'}
+              >
+                <Trash2 size={13} />
+                移除
+              </button>
+            )}
           </div>
         </div>
 

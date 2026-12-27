@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.25',
+    date: '2026-12-27',
+    summary: '当前版本锁定中国平安与招商银行两只核心持仓，暂不开启标的增删变更；点击「+」新增股票时将弹出付费内容提示。',
+  },
+  {
     version: 'v1.24',
     date: '2026-12-27',
     summary: '右侧策略栏新增「含息含 T 成本归零」进度条心态锚：自动叠加台账分红与做 T 盈亏、支持底仓成本一键校准，并提供全组合逐年归零全景曲线。',

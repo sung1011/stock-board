@@ -1,4 +1,4 @@
-const CACHE_NAME = 's5-stock-board-v25';
+const CACHE_NAME = 's5-stock-board-v26';
 const PRECACHE_ASSETS = [
   './',
   './index.html',

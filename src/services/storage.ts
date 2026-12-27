@@ -1,4 +1,10 @@
-import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, STORAGE_KEY } from '../config/defaults';
+import {
+  DEFAULT_PORTFOLIO,
+  DEFAULT_STRATEGY_PARAMS,
+  MAX_HOLDINGS,
+  STORAGE_KEY,
+  enforceCoreHoldings,
+} from '../config/defaults';
 import type {
   AlertRecord,
   AlertSettings,
@@ -79,7 +85,7 @@ export function loadPortfolioConfig(): PortfolioConfig {
     return {
       sharedCash: Math.max(0, Number(parsed.sharedCash) || DEFAULT_PORTFOLIO.sharedCash),
       cashFloor: Math.max(0, Number(parsed.cashFloor) || DEFAULT_PORTFOLIO.cashFloor),
-      stocks: validStocks,
+      stocks: enforceCoreHoldings(validStocks),
       params: {
         ...DEFAULT_STRATEGY_PARAMS,
         ...(parsed.params ?? {}),

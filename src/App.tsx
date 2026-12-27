@@ -19,7 +19,13 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { DEFAULT_PORTFOLIO, MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
+import {
+  DEFAULT_PORTFOLIO,
+  LOCK_CORE_HOLDINGS,
+  MAX_HOLDINGS,
+  MIN_HOLDINGS,
+  enforceCoreHoldings,
+} from './config/defaults';
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { computeDefaultOneYearStartDate } from './engine/backtest';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
@@ -132,6 +138,9 @@ const TradeJournalModal = lazy(() =>
 );
 const AddStockModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.AddStockModal })),
+);
+const PaidFeatureModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.PaidFeatureModal })),
 );
 const RemoveStockModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.RemoveStockModal })),
@@ -787,6 +796,9 @@ export function App() {
 
   const handleAddStock = useCallback(
     async (candidate: { code: string; market: 'sh' | 'sz' | 'bj'; name: string }) => {
+      if (LOCK_CORE_HOLDINGS) {
+        throw new Error('新增与更换自选股票属于付费内容，当前已锁定中国平安与招商银行');
+      }
       if (config.stocks.length >= MAX_HOLDINGS) {
         throw new Error(`最多支持 ${MAX_HOLDINGS} 只持仓股票`);
       }
@@ -828,6 +840,7 @@ export function App() {
 
   const handleRemoveStock = useCallback(
     (code: string) => {
+      if (LOCK_CORE_HOLDINGS) return;
       if (config.stocks.length <= MIN_HOLDINGS) return;
       const target = config.stocks.find((s) => s.code === code);
       setConfig((prev) => {
@@ -917,20 +930,24 @@ export function App() {
 
   const handleApplySyncedPayload = useCallback(
     (payload: CrossDeviceSyncPayload) => {
-      configRef.current = payload.config;
-      setConfig(payload.config);
+      const normalizedConfig: PortfolioConfig = {
+        ...payload.config,
+        stocks: enforceCoreHoldings(payload.config.stocks),
+      };
+      configRef.current = normalizedConfig;
+      setConfig(normalizedConfig);
       if (payload.backtestRange) {
         setSavedBacktestRange(payload.backtestRange);
         saveBacktestRange(payload.backtestRange);
       }
-      const hasUnloaded = payload.config.stocks.some((s) => !bundlesRef.current[s.code]);
+      const hasUnloaded = normalizedConfig.stocks.some((s) => !bundlesRef.current[s.code]);
       if (hasUnloaded) {
-        void loadMissingBundles(payload.config.stocks, false);
+        void loadMissingBundles(normalizedConfig.stocks, false);
       }
       if (window.location.hash.includes('sync=')) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
-      notify(`已跨设备同步 ${payload.config.stocks.length} 只持仓与参数`);
+      notify(`已跨设备同步 ${normalizedConfig.stocks.length} 只持仓与参数`);
     },
     [loadMissingBundles, notify],
   );
@@ -1569,7 +1586,7 @@ export function App() {
                 analysis={selectedAnalysis}
                 portfolioReserve={portfolioReserve}
                 tradeJournal={tradeJournal}
-                canRemove={config.stocks.length > MIN_HOLDINGS}
+                canRemove={!LOCK_CORE_HOLDINGS && config.stocks.length > MIN_HOLDINGS}
                 onUpdatePosition={handleUpdatePosition}
                 onQuickFillBuy={handleQuickFillBuy}
                 onQuickFillSell={handleQuickFillSell}
@@ -1586,15 +1603,18 @@ export function App() {
       {/* Lazy-Loaded Modals isolated by ErrorBoundary */}
       <ErrorBoundary title="弹框加载异常">
         <Suspense fallback={null}>
-          {showAddModal && (
-            <AddStockModal
-              existingCodes={config.stocks.map((s) => s.code)}
-              onAdd={handleAddStock}
-              onClose={() => setShowAddModal(false)}
-            />
-          )}
+          {showAddModal &&
+            (LOCK_CORE_HOLDINGS ? (
+              <PaidFeatureModal onClose={() => setShowAddModal(false)} />
+            ) : (
+              <AddStockModal
+                existingCodes={config.stocks.map((s) => s.code)}
+                onAdd={handleAddStock}
+                onClose={() => setShowAddModal(false)}
+              />
+            ))}
 
-          {showRemoveModal && (
+          {showRemoveModal && !LOCK_CORE_HOLDINGS && (
             <RemoveStockModal
               positions={config.stocks}
               analyses={analyses}
@@ -1612,10 +1632,14 @@ export function App() {
               config={config}
               backtestRange={savedBacktestRange}
               onSave={(next) => {
-                setConfig(next);
-                const hasUnloaded = next.stocks.some((s) => !bundles[s.code]);
+                const normalizedNext: PortfolioConfig = {
+                  ...next,
+                  stocks: enforceCoreHoldings(next.stocks),
+                };
+                setConfig(normalizedNext);
+                const hasUnloaded = normalizedNext.stocks.some((s) => !bundles[s.code]);
                 if (hasUnloaded) {
-                  void loadMissingBundles(next.stocks, false);
+                  void loadMissingBundles(normalizedNext.stocks, false);
                 }
                 notify('已更新共享现金池与 S5-Pro × R4 参数');
               }}

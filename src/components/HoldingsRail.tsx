@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Minus, Plus, Radio, X } from 'lucide-react';
-import { MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
+import { Lock, Minus, Plus, Radio, X } from 'lucide-react';
+import { LOCK_CORE_HOLDINGS, MAX_HOLDINGS, MIN_HOLDINGS } from '../config/defaults';
 import type { AlertSeverity, StockAnalysis, StockPosition } from '../types/stock';
 
 interface HoldingsRailProps {
@@ -51,7 +51,7 @@ export function HoldingsRail({
     return () => window.clearTimeout(timer);
   }, [confirmCode]);
 
-  const canRemove = positions.length > MIN_HOLDINGS;
+  const canRemove = !LOCK_CORE_HOLDINGS && positions.length > MIN_HOLDINGS;
   const triggeredCount = positions.filter((p) => {
     const sev = analyses[p.code]?.orderPlan.alertSeverity;
     return sev === 'trigger_buy' || sev === 'trigger_sell' || sev === 'near_buy' || sev === 'near_sell';
@@ -64,31 +64,51 @@ export function HoldingsRail({
           <h2 className="panel-title">
             <Radio size={14} />
             持仓信号看板
-            <span className="badge badge-neutral mono">
-              {positions.length}/{MAX_HOLDINGS}
-            </span>
+            {LOCK_CORE_HOLDINGS ? (
+              <span
+                id="holdings-lock-badge"
+                className="badge badge-neutral mono"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                title="已锁定中国平安与招商银行两只核心持仓，暂不开启变更"
+              >
+                <Lock size={10} />
+                {positions.length}/{positions.length}
+              </span>
+            ) : (
+              <span className="badge badge-neutral mono">
+                {positions.length}/{MAX_HOLDINGS}
+              </span>
+            )}
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             {triggeredCount > 0 && <span className="badge badge-buy-solid">{triggeredCount}</span>}
-            <button
-              id="btn-rail-remove"
-              type="button"
-              className="btn btn-icon btn-sm"
-              disabled={!canRemove}
-              onClick={onOpenRemove}
-              title={canRemove ? '减股 / 移出持仓' : '至少保留 1 只持仓股'}
-              aria-label="减股"
-            >
-              <Minus size={13} />
-            </button>
+            {!LOCK_CORE_HOLDINGS && (
+              <button
+                id="btn-rail-remove"
+                type="button"
+                className="btn btn-icon btn-sm"
+                disabled={!canRemove}
+                onClick={onOpenRemove}
+                title={canRemove ? '减股 / 移出持仓' : '至少保留 1 只持仓股'}
+                aria-label="减股"
+              >
+                <Minus size={13} />
+              </button>
+            )}
             <button
               id="btn-rail-add"
               type="button"
               className="btn btn-icon btn-sm"
-              disabled={positions.length >= MAX_HOLDINGS}
+              disabled={!LOCK_CORE_HOLDINGS && positions.length >= MAX_HOLDINGS}
               onClick={onOpenAdd}
-              title={positions.length >= MAX_HOLDINGS ? '已达最大持仓数' : '添加持仓股票'}
-              aria-label="加股"
+              title={
+                LOCK_CORE_HOLDINGS
+                  ? '新增持仓股票（付费内容）'
+                  : positions.length >= MAX_HOLDINGS
+                    ? '已达最大持仓数'
+                    : '添加持仓股票'
+              }
+              aria-label={LOCK_CORE_HOLDINGS ? '加股（付费内容）' : '加股'}
             >
               <Plus size={13} />
             </button>

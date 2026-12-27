@@ -49,10 +49,15 @@ describe('storage clearAllLocalStorage', () => {
     vi.stubGlobal('window', { localStorage: localStorageMock });
 
     try {
+      const customPingAn = {
+        ...structuredClone(DEFAULT_PORTFOLIO.stocks[0]),
+        baseShares: 4200,
+        baseCostPrice: 48.5,
+      };
       savePortfolioConfig({
         ...structuredClone(DEFAULT_PORTFOLIO),
         sharedCash: 123456,
-        stocks: [DEFAULT_PORTFOLIO.stocks[0]],
+        stocks: [customPingAn],
       });
       saveThemePreference('dark');
       saveAlertSettings({ ...DEFAULT_ALERT_SETTINGS, enabled: false, soundEnabled: false });
@@ -96,8 +101,12 @@ describe('storage clearAllLocalStorage', () => {
       ]);
 
       expect(localStorageMock.getItem(STORAGE_KEY)).not.toBeNull();
-      expect(loadPortfolioConfig().sharedCash).toBe(123456);
-      expect(loadPortfolioConfig().stocks).toHaveLength(1);
+      const loaded = loadPortfolioConfig();
+      expect(loaded.sharedCash).toBe(123456);
+      // Core holdings lock always enforces Ping An (601318) + CMB (600036) while keeping custom shares/cost
+      expect(loaded.stocks.map((s) => s.code)).toEqual(['601318', '600036']);
+      expect(loaded.stocks[0].baseShares).toBe(4200);
+      expect(loaded.stocks[0].baseCostPrice).toBe(48.5);
       expect(loadThemePreference()).toBe('dark');
       expect(loadAlertSettings().enabled).toBe(false);
       expect(loadAlertRecords()).toHaveLength(1);
@@ -118,6 +127,47 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadSeenReleaseVersion()).toBeNull();
       expect(loadBacktestRange()).toBeNull();
       expect(loadTradeJournal()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('strips extra non-core stocks and restores locked Ping An & CMB holdings while keeping custom fields', () => {
+    const localStorageMock = createMemoryStorage();
+    vi.stubGlobal('window', { localStorage: localStorageMock });
+
+    try {
+      savePortfolioConfig({
+        ...structuredClone(DEFAULT_PORTFOLIO),
+        stocks: [
+          {
+            ...structuredClone(DEFAULT_PORTFOLIO.stocks[0]),
+            baseShares: 3200,
+            priorDivReceived: 28000,
+            priorTPnl: 12000,
+          },
+          {
+            code: '600900',
+            market: 'sh',
+            name: '长江电力',
+            baseShares: 1000,
+            unitShares: 500,
+            tShares: 0,
+            tAvgCost: 0,
+            tier: 0,
+            lockedHigh: null,
+            expectedAnnualDiv: null,
+            divsPerYear: 1,
+          },
+        ],
+      });
+
+      const loaded = loadPortfolioConfig();
+      expect(loaded.stocks.map((s) => s.code)).toEqual(['601318', '600036']);
+      expect(loaded.stocks[0].baseShares).toBe(3200);
+      expect(loaded.stocks[0].priorDivReceived).toBe(28000);
+      expect(loaded.stocks[0].priorTPnl).toBe(12000);
+      expect(loaded.stocks[1].baseShares).toBe(DEFAULT_PORTFOLIO.stocks[1].baseShares);
     } finally {
       vi.unstubAllGlobals();
     }

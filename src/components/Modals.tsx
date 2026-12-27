@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crown,
+  Lock,
   Search,
   Sparkles,
   Trash2,
@@ -163,6 +165,104 @@ export function AddStockModal({ existingCodes, onAdd, onClose }: AddStockModalPr
                 </button>
               );
             })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PaidFeatureModalProps {
+  onClose: () => void;
+}
+
+export function PaidFeatureModal({ onClose }: PaidFeatureModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        id="paid-feature-modal"
+        className="modal-card"
+        style={{ maxWidth: 440 }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="付费内容提示"
+      >
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <Crown size={15} style={{ color: 'var(--r4-sell-color)' }} />
+            新增与更换持仓 · 付费内容
+          </h2>
+          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ gap: 14 }}>
+          <div
+            className="diag-box"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-strong)',
+              padding: '12px 14px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 14, color: 'var(--text-primary)' }}>
+              <Lock size={14} style={{ color: 'var(--r4-sell-color)', flexShrink: 0 }} />
+              这是付费内容
+            </div>
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
+              当前版本已锁定 <strong>中国平安（601318）</strong> 与 <strong>招商银行（600036）</strong> 两只核心高股息标的，暂不开启持仓标的增删与更换。
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gap: 8,
+              fontSize: 12,
+              lineHeight: 1.55,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <span className="badge badge-r4-buy" style={{ flexShrink: 0, marginTop: 1 }}>
+                已开放
+              </span>
+              <span>
+                平安 + 招行完整 S5-Pro × R4-Reserve 策略看盘、实时挂单、实盘记账、10 年压力回测、沙盘推演、性价比雷达与含息含 T 成本归零。
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <span className="badge badge-r4-sell" style={{ flexShrink: 0, marginTop: 1 }}>
+                付费解锁
+              </span>
+              <span>
+                自由新增、移出或替换任意 A 股高股息持仓（最多 8 只），并同步扩展组合联动回测与相关性矩阵（敬请期待）。
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 2 }}>
+            <button
+              id="btn-paid-modal-close"
+              type="button"
+              className="btn btn-primary"
+              onClick={onClose}
+            >
+              我知道了
+            </button>
           </div>
         </div>
       </div>
