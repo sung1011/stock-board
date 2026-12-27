@@ -1,6 +1,6 @@
 export type MarketPrefix = 'sh' | 'sz' | 'bj';
 
-export type Timeframe = 'daily' | 'weekly';
+export type Timeframe = 'intraday' | 'intraday5d' | 'daily' | 'weekly';
 export type PriceMode = 'qfq' | 'raw';
 
 export interface StrategyParams {
@@ -268,4 +268,59 @@ export interface StockAnalysis {
   stats: SimulationStats;
   dividends: DividendRecord[];
   fetchedAt: number;
+}
+
+export interface IntradayPoint {
+  time: number; // Wall-clock CST shifted UTCTimestamp in seconds
+  date: string; // YYYY-MM-DD
+  hhmm: string; // HH:mm
+  price: number;
+  avgPrice: number; // VWAP (分时均价)
+  volume: number; // per-minute volume in lots (手)
+  cumVolume: number; // cumulative daily volume in lots
+  prevClose: number; // that trading day's prev close
+}
+
+export interface IntradayBundle {
+  code: string;
+  symbol: string;
+  date: string; // latest trading date YYYY-MM-DD
+  prevClose: number;
+  points1d: IntradayPoint[];
+  points5d: IntradayPoint[];
+  fetchedAt: number;
+}
+
+export interface IntradayCrossing {
+  time: number;
+  date: string;
+  hhmm: string;
+  kind: 'BUY_CROSS' | 'SELL_CROSS';
+  label: string;
+  price: number;
+  targetPrice: number;
+  tier?: number;
+  detail: string;
+}
+
+export interface AlertSettings {
+  enabled: boolean;
+  soundEnabled: boolean;
+  browserNotifyEnabled: boolean;
+  tailConfirmReminder: boolean;
+}
+
+export interface AlertRecord {
+  id: string; // deduplication key: date:code:kind:tier:targetPrice
+  timestamp: string; // HH:mm:ss
+  date: string; // YYYY-MM-DD
+  code: string;
+  name: string;
+  kind: 'BUY_CROSS' | 'SELL_CROSS' | 'TAIL_CONFIRM';
+  label: string;
+  price: number;
+  targetPrice: number;
+  tier?: number;
+  message: string;
+  read: boolean;
 }

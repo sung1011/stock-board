@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BellRing,
   BookOpen,
   FileText,
   LayoutGrid,
@@ -10,10 +12,14 @@ import {
   Settings2,
   Smartphone,
   Sun,
+  X,
 } from 'lucide-react';
 import { MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
+import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport } from './engine/s5ProR4';
+import { playAlertSound, sendBrowserNotification } from './services/alerts';
 import {
+  fetchIntradayBundle,
   fetchLiveQuotes,
   fetchStockBundle,
   formatSymbol,
@@ -22,15 +28,21 @@ import {
   mergeWeeklyWithLiveQuote,
 } from './services/marketData';
 import {
+  loadAlertRecords,
+  loadAlertSettings,
   loadPortfolioConfig,
   loadThemePreference,
+  saveAlertRecords,
+  saveAlertSettings,
   savePortfolioConfig,
   saveThemePreference,
 } from './services/storage';
 import { HoldingsRail } from './components/HoldingsRail';
+import { IntradayChart } from './components/IntradayChart';
 import { MiniStockChart } from './components/MiniStockChart';
 import {
   AddStockModal,
+  AlertCenterModal,
   InstallPwaModal,
   MorningReportModal,
   PortfolioSettingsModal,
@@ -39,6 +51,9 @@ import {
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
 import type {
+  AlertRecord,
+  AlertSettings,
+  IntradayBundle,
   PortfolioConfig,
   PriceMode,
   StockAnalysis,
@@ -70,23 +85,46 @@ export function App() {
   const [autoPoll, setAutoPoll] = useState(true);
 
   const [bundles, setBundles] = useState<Record<string, StockMarketBundle>>({});
+  const [intradayMap, setIntradayMap] = useState<Record<string, IntradayBundle>>({});
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
   const [sessionInfo, setSessionInfo] = useState(() => getAShareMarketSession());
 
+  const [alertSettings, setAlertSettings] = useState<AlertSettings>(() => loadAlertSettings());
+  const [alertRecords, setAlertRecords] = useState<AlertRecord[]>(() => loadAlertRecords());
+  const [bannerAlert, setBannerAlert] = useState<AlertRecord | null>(null);
+
   const [showAddModal, setShowAddModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showSpecModal, setShowSpecModal] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [showAlertModal, setShowAlertModal] = useState(false);
   const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
+  const prevPricesRef = useRef<Record<string, number>>({});
+  const seenAlertIdsRef = useRef<Set<string>>(new Set(loadAlertRecords().map((r) => r.id)));
+  const configRef = useRef(config);
+  const alertSettingsRef = useRef(alertSettings);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    alertSettingsRef.current = alertSettings;
+    saveAlertSettings(alertSettings);
+  }, [alertSettings]);
+
+  useEffect(() => {
+    saveAlertRecords(alertRecords);
+  }, [alertRecords]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -134,39 +172,134 @@ export function App() {
     ? selectedCode
     : (config.stocks[0]?.code ?? '');
 
-  // Load full K-line + dividend bundles for any stocks not yet fetched
-  const loadMissingBundles = useCallback(async (stocks: StockPosition[], forceAll = false) => {
-    setRefreshing(true);
-    setLoadError(null);
-    try {
-      const targets = forceAll ? stocks : stocks.filter((s) => !bundles[s.code]);
-      if (targets.length === 0) {
-        setRefreshing(false);
-        return;
+  const deliverNewAlerts = useCallback((newRecords: AlertRecord[]) => {
+    if (newRecords.length === 0) return;
+    const settings = alertSettingsRef.current;
+    for (const rec of newRecords) {
+      seenAlertIdsRef.current.add(rec.id);
+      if (settings.browserNotifyEnabled) {
+        sendBrowserNotification(rec);
       }
-      const quotesMap = await fetchLiveQuotes(targets).catch(() => ({} as Record<string, never>));
-      const fetched = await Promise.all(
-        targets.map(async (s) => {
-          const sym = formatSymbol(s.code, s.market);
-          const bundle = await fetchStockBundle(s.code, s.market, quotesMap[sym]);
-          return [s.code, bundle] as const;
-        }),
-      );
-      setBundles((prev) => {
-        const next = { ...prev };
-        for (const [code, b] of fetched) {
-          next[code] = b;
-        }
-        return next;
-      });
-      setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : '行情数据拉取失败，请点击刷新重试');
-    } finally {
-      setLoadingInitial(false);
-      setRefreshing(false);
     }
-  }, [bundles]);
+    if (settings.soundEnabled) {
+      playAlertSound(newRecords[0].kind);
+    }
+    setBannerAlert(newRecords[0]);
+    setAlertRecords((prev) => [...newRecords, ...prev].slice(0, 50));
+  }, []);
+
+  const evaluateAlertsForBundles = useCallback(
+    (nextBundles: Record<string, StockMarketBundle>, sess: ReturnType<typeof getAShareMarketSession>) => {
+      const cfg = configRef.current;
+      const settings = alertSettingsRef.current;
+      const stockEq = cfg.stocks.reduce(
+        (acc, s) => acc + (s.baseShares + s.tShares) * (nextBundles[s.code]?.quote.price ?? 0),
+        0,
+      );
+      const totalEq = cfg.sharedCash + stockEq;
+      const computed: StockAnalysis[] = [];
+      for (const pos of cfg.stocks) {
+        const b = nextBundles[pos.code];
+        if (!b) continue;
+        computed.push(
+          analyzeStock(b, pos, cfg.params, cfg.sharedCash, cfg.cashFloor, totalEq, cfg.stocks.length, sess),
+        );
+      }
+
+      if (settings.enabled && computed.length > 0) {
+        const nowTimeStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        const triggered = evaluateLiveCrossingAlerts(
+          computed,
+          prevPricesRef.current,
+          seenAlertIdsRef.current,
+          nowTimeStr,
+        );
+        deliverNewAlerts(triggered);
+      }
+
+      // Check optional 14:55 CST tail-confirm reminder (Rule #2)
+      if (settings.enabled && settings.tailConfirmReminder && sess.label === '14:55 尾盘确认') {
+        const tailId = `${sess.todayCst}:MARKET:TAIL_CONFIRM`;
+        if (!seenAlertIdsRef.current.has(tailId)) {
+          deliverNewAlerts([
+            {
+              id: tailId,
+              timestamp: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+              date: sess.todayCst,
+              code: 'MARKET',
+              name: '14:55 尾盘确认',
+              kind: 'TAIL_CONFIRM',
+              label: '14:55 尾盘',
+              price: 0,
+              targetPrice: 0,
+              message: '已到 14:55 尾盘确认窗口：请核对各持仓是否跌破 MA60（熊市熔断）或 MA120 ±3% 状态。',
+              read: false,
+            },
+          ]);
+        }
+      }
+
+      for (const a of computed) {
+        if (a.quote.price > 0) {
+          prevPricesRef.current[a.position.code] = a.quote.price;
+        }
+      }
+    },
+    [deliverNewAlerts],
+  );
+
+  const loadIntradayForCode = useCallback(
+    async (code: string, market?: 'sh' | 'sz' | 'bj', fallbackPrevClose = 0) => {
+      if (!code) return;
+      try {
+        const data = await fetchIntradayBundle(code, market, fallbackPrevClose);
+        setIntradayMap((prev) => ({ ...prev, [code]: data }));
+      } catch {
+        // Keep previous intraday snapshot if transient fetch fails
+      }
+    },
+    [],
+  );
+
+  // Load full K-line + dividend bundles for any stocks not yet fetched
+  const loadMissingBundles = useCallback(
+    async (stocks: StockPosition[], forceAll = false) => {
+      setRefreshing(true);
+      setLoadError(null);
+      try {
+        const targets = forceAll ? stocks : stocks.filter((s) => !bundles[s.code]);
+        if (targets.length === 0) {
+          setRefreshing(false);
+          return;
+        }
+        const quotesMap = await fetchLiveQuotes(targets).catch(() => ({} as Record<string, never>));
+        const fetched = await Promise.all(
+          targets.map(async (s) => {
+            const sym = formatSymbol(s.code, s.market);
+            const bundle = await fetchStockBundle(s.code, s.market, quotesMap[sym]);
+            return [s.code, bundle] as const;
+          }),
+        );
+        const sess = getAShareMarketSession();
+        setSessionInfo(sess);
+        setBundles((prev) => {
+          const next = { ...prev };
+          for (const [code, b] of fetched) {
+            next[code] = b;
+          }
+          evaluateAlertsForBundles(next, sess);
+          return next;
+        });
+        setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : '行情数据拉取失败，请点击刷新重试');
+      } finally {
+        setLoadingInitial(false);
+        setRefreshing(false);
+      }
+    },
+    [bundles, evaluateAlertsForBundles],
+  );
 
   // Initial load on mount
   const initialLoadedRef = useRef(false);
@@ -176,11 +309,28 @@ export function App() {
     void loadMissingBundles(config.stocks, true);
   }, [config.stocks, loadMissingBundles]);
 
-  // Fast batch real-time quote refresh (merges into existing daily & weekly bars)
+  // Fetch intraday data whenever switching into 分时 / 5日 or changing selected stock in intraday mode
+  useEffect(() => {
+    if (timeframe !== 'intraday' && timeframe !== 'intraday5d') return;
+    const pos = configRef.current.stocks.find((s) => s.code === activeSelectedCode);
+    if (!pos) return;
+    let cancelled = false;
+    void fetchIntradayBundle(pos.code, pos.market).then((data) => {
+      if (!cancelled) {
+        setIntradayMap((prev) => ({ ...prev, [pos.code]: data }));
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [timeframe, activeSelectedCode]);
+
+  // Fast batch real-time quote refresh (merges into existing daily & weekly bars, refreshes active intraday, checks alerts)
   const refreshLiveQuotes = useCallback(async () => {
     if (config.stocks.length === 0) return;
     setRefreshing(true);
-    setSessionInfo(getAShareMarketSession());
+    const sess = getAShareMarketSession();
+    setSessionInfo(sess);
     try {
       const quotesMap = await fetchLiveQuotes(config.stocks);
       setBundles((prev) => {
@@ -200,25 +350,34 @@ export function App() {
             };
           }
         }
+        evaluateAlertsForBundles(next, sess);
         return next;
       });
+      if (timeframe === 'intraday' || timeframe === 'intraday5d') {
+        const pos = config.stocks.find((s) => s.code === activeSelectedCode);
+        if (pos) {
+          const sym = formatSymbol(pos.code, pos.market);
+          void loadIntradayForCode(pos.code, pos.market, quotesMap[sym]?.prevClose ?? 0);
+        }
+      }
       setLastSyncTime(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
     } catch {
       // Keep last good data silently on transient network blip
     } finally {
       setRefreshing(false);
     }
-  }, [config.stocks]);
+  }, [config.stocks, evaluateAlertsForBundles, timeframe, activeSelectedCode, loadIntradayForCode]);
 
-  // Auto-poll every 30s (faster during trading hours, 90s outside)
+  // Auto-poll: 15s on intraday during trading hours, 30s on K-line during trading hours, 90s outside
   useEffect(() => {
     if (!autoPoll) return;
-    const intervalMs = sessionInfo.isTrading ? 30000 : 90000;
+    const isIntradayView = timeframe === 'intraday' || timeframe === 'intraday5d';
+    const intervalMs = sessionInfo.isTrading ? (isIntradayView ? 15000 : 30000) : 90000;
     const id = window.setInterval(() => {
       void refreshLiveQuotes();
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [autoPoll, sessionInfo.isTrading, refreshLiveQuotes]);
+  }, [autoPoll, sessionInfo.isTrading, timeframe, refreshLiveQuotes]);
 
   // Compute total portfolio equity across all held stocks + shared cash
   const totalPortfolioEquity = useMemo(() => {
@@ -294,12 +453,18 @@ export function App() {
         expectedAnnualDiv: null,
       };
 
-      setBundles((prev) => ({ ...prev, [bundle.code]: bundle }));
-      setConfig((prev) => ({ ...prev, stocks: [...prev.stocks, newPos] }));
+      const nextConfig: PortfolioConfig = { ...config, stocks: [...config.stocks, newPos] };
+      configRef.current = nextConfig;
+      setConfig(nextConfig);
+      setBundles((prev) => {
+        const next = { ...prev, [bundle.code]: bundle };
+        evaluateAlertsForBundles(next, sessionInfo);
+        return next;
+      });
       setSelectedCode(bundle.code);
       notify(`已添加 ${bundle.name} (${bundle.code}) · 默认单格 ${suggestedUnit} 股`);
     },
-    [config.stocks, notify],
+    [config, notify, evaluateAlertsForBundles, sessionInfo],
   );
 
   const handleRemoveStock = useCallback(
@@ -489,6 +654,25 @@ export function App() {
             </button>
 
             <button
+              id="btn-alert-center"
+              type="button"
+              className="btn btn-icon alert-bell-btn"
+              onClick={() => {
+                setShowAlertModal(true);
+                setAlertRecords((prev) => prev.map((r) => ({ ...r, read: true })));
+              }}
+              title={alertSettings.enabled ? '日内 B/S 穿线报警中心（已开启）' : '日内 B/S 穿线报警中心（已暂停）'}
+              aria-label="穿线报警中心"
+            >
+              {alertSettings.enabled ? <BellRing size={14} /> : <Bell size={14} />}
+              {alertRecords.filter((r) => !r.read).length > 0 && (
+                <span className="alert-unread-dot">
+                  {alertRecords.filter((r) => !r.read).length}
+                </span>
+              )}
+            </button>
+
+            <button
               id="btn-refresh"
               type="button"
               className="btn btn-icon"
@@ -524,6 +708,54 @@ export function App() {
         </div>
       </header>
 
+      {/* Dismissible Live Crossing Alert Banner */}
+      {bannerAlert && (
+        <div
+          id="live-alert-banner"
+          className={`live-alert-banner ${
+            bannerAlert.kind === 'BUY_CROSS'
+              ? 'buy'
+              : bannerAlert.kind === 'SELL_CROSS'
+                ? 'sell'
+                : 'tail'
+          }`}
+          role="alert"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <BellRing size={15} />
+            <strong>穿线报警</strong>
+            <span>{bannerAlert.message}</span>
+            <span className="mono" style={{ fontSize: 11.5, opacity: 0.8 }}>
+              ({bannerAlert.timestamp})
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {bannerAlert.code !== 'MARKET' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setSelectedCode(bannerAlert.code);
+                  setViewMode('single');
+                  setTimeframe('intraday');
+                  setBannerAlert(null);
+                }}
+              >
+                看分时
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-icon btn-sm"
+              aria-label="关闭提醒"
+              onClick={() => setBannerAlert(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       {loadingInitial && orderedAnalyses.length === 0 ? (
         <main className="empty-state">
@@ -546,7 +778,7 @@ export function App() {
               <div className="segmented">
                 <button
                   type="button"
-                  className={`seg-btn ${timeframe === 'daily' ? 'active' : ''}`}
+                  className={`seg-btn ${timeframe !== 'weekly' ? 'active' : ''}`}
                   onClick={() => setTimeframe('daily')}
                 >
                   日线
@@ -592,7 +824,7 @@ export function App() {
             onOpenAdd={() => setShowAddModal(true)}
           />
 
-          {/* Center Stage: Selected Stock Hero + Multi-pane Chart + Historical B/S Signal Log */}
+          {/* Center Stage: Selected Stock Hero + Intraday/K-Line Chart + Historical B/S Signal Log */}
           {selectedAnalysis ? (
             <section className="chart-stage" aria-label="主图分析区">
               {/* Stock Header Hero */}
@@ -670,17 +902,33 @@ export function App() {
                 </div>
               </div>
 
-              {/* Interactive Multi-Pane K-Line + Volume + TTM DY Chart */}
-              <StockChart
-                analysis={selectedAnalysis}
-                timeframe={timeframe}
-                onTimeframeChange={setTimeframe}
-                priceMode={priceMode}
-                onPriceModeChange={setPriceMode}
-                theme={theme}
-                focusDate={focusDate}
-                onClearFocusDate={() => setFocusDate(null)}
-              />
+              {/* Intraday / 5D Chart OR Multi-Pane Daily/Weekly K-Line Chart */}
+              {timeframe === 'intraday' || timeframe === 'intraday5d' ? (
+                <IntradayChart
+                  analysis={selectedAnalysis}
+                  intraday={intradayMap[selectedAnalysis.position.code] ?? null}
+                  loading={!intradayMap[selectedAnalysis.position.code]}
+                  mode={timeframe}
+                  onTimeframeChange={setTimeframe}
+                  theme={theme}
+                  alertEnabled={alertSettings.enabled}
+                  onOpenAlertModal={() => {
+                    setShowAlertModal(true);
+                    setAlertRecords((prev) => prev.map((r) => ({ ...r, read: true })));
+                  }}
+                />
+              ) : (
+                <StockChart
+                  analysis={selectedAnalysis}
+                  timeframe={timeframe}
+                  onTimeframeChange={setTimeframe}
+                  priceMode={priceMode}
+                  onPriceModeChange={setPriceMode}
+                  theme={theme}
+                  focusDate={focusDate}
+                  onClearFocusDate={() => setFocusDate(null)}
+                />
+              )}
 
               {/* Historical B/S Signal Timeline */}
               <div className="panel">
@@ -692,7 +940,7 @@ export function App() {
                       {selectedAnalysis.stats.deepTCount} · R4调仓 {selectedAnalysis.stats.r4RebalanceCount}次
                     </span>
                   </h3>
-                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>点击任意一行定位图表</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>点击任意一行定位日线图</span>
                 </div>
                 <div className="signal-log-wrap">
                   {selectedAnalysis.dailyMarkers.length === 0 ? (
@@ -714,7 +962,12 @@ export function App() {
                           <tr
                             key={`${m.time}-${m.shortLabel}-${idx}`}
                             className="clickable-row"
-                            onClick={() => setFocusDate(m.time)}
+                            onClick={() => {
+                              if (timeframe === 'intraday' || timeframe === 'intraday5d') {
+                                setTimeframe('daily');
+                              }
+                              setFocusDate(m.time);
+                            }}
                           >
                             <td className="mono">{m.time}</td>
                             <td>
@@ -801,6 +1054,26 @@ export function App() {
             }
           }}
           onClose={() => setShowInstallModal(false)}
+        />
+      )}
+
+      {showAlertModal && (
+        <AlertCenterModal
+          settings={alertSettings}
+          records={alertRecords}
+          onUpdateSettings={(next) => setAlertSettings(next)}
+          onClearRecords={() => {
+            seenAlertIdsRef.current.clear();
+            setAlertRecords([]);
+            setBannerAlert(null);
+            notify('已清空报警日志并重置今日去重');
+          }}
+          onJumpToIntraday={(code) => {
+            setSelectedCode(code);
+            setViewMode('single');
+            setTimeframe('intraday');
+          }}
+          onClose={() => setShowAlertModal(false)}
         />
       )}
 

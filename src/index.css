@@ -1227,6 +1227,114 @@ body {
   box-shadow: var(--shadow-lg);
 }
 
+.alert-bell-btn {
+  position: relative;
+}
+
+.alert-unread-dot {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--buy-color);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.live-alert-banner {
+  max-width: 1620px;
+  width: calc(100% - 36px);
+  margin: 10px auto 0;
+  padding: 9px 14px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-sm);
+}
+
+.live-alert-banner.buy {
+  background: var(--buy-bg);
+  border: 1px solid var(--buy-border);
+  color: var(--buy-color);
+}
+
+.live-alert-banner.sell {
+  background: var(--sell-bg);
+  border: 1px solid var(--sell-border);
+  color: var(--sell-color);
+}
+
+.live-alert-banner.tail {
+  background: var(--r4-sell-bg);
+  border: 1px solid var(--r4-sell-border);
+  color: var(--r4-sell-color);
+}
+
+.alert-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alert-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.alert-switch-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.alert-switch-row small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.alert-switch-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+.alert-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.alert-log-item {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+}
+
 .empty-state {
   padding: 42px 20px;
   text-align: center;

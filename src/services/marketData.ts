@@ -2,6 +2,8 @@ import type {
   BondYieldPoint,
   DailyBar,
   DividendRecord,
+  IntradayBundle,
+  IntradayPoint,
   LiveQuote,
   MarketPrefix,
   RawKlineBar,
@@ -650,4 +652,170 @@ export function getAShareMarketSession(now = new Date()): {
     return { isTrading: false, isBeforeTailConfirm: false, todayCst, label: '盘前准备' };
   }
   return { isTrading: false, isBeforeTailConfirm: false, todayCst, label: '已收盘' };
+}
+
+function formatYmd(raw8: string): string {
+  const s = (raw8 || '').replace(/\D/g, '');
+  if (s.length === 8) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Parses a single day's Tencent minute array ("HHMM price cumVolLots cumAmountRMB")
+ * into CST wall-clock UTCTimestamps so charts display 09:30..15:00 uniformly in any timezone.
+ */
+export function parseTencentMinuteDay(
+  rawDate: string,
+  rows: string[],
+  prevClose: number,
+): IntradayPoint[] {
+  const dateStr = formatYmd(rawDate);
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const points: IntradayPoint[] = [];
+  let prevCumVol = 0;
+
+  for (const line of rows) {
+    const segs = line.trim().split(/\s+/);
+    if (segs.length < 3) continue;
+    const hhmmRaw = segs[0];
+    // Trim post-close fixed-price ticks (15:01+) to keep standard 09:30~15:00 A-share session
+    if (hhmmRaw < '0930' || hhmmRaw > '1500') continue;
+
+    const hh = Number(hhmmRaw.slice(0, 2));
+    const mm = Number(hhmmRaw.slice(2, 4));
+    const price = toNum(segs[1]);
+    const cumVol = toNum(segs[2]);
+    const cumAmt = segs.length >= 4 ? toNum(segs[3]) : 0;
+    if (price <= 0) continue;
+
+    const deltaVol = Math.max(0, cumVol - prevCumVol);
+    prevCumVol = Math.max(prevCumVol, cumVol);
+
+    let avgPrice = price;
+    if (cumVol > 0 && cumAmt > 0) {
+      const vwap = cumAmt / (cumVol * 100);
+      // Guard against ETF/bond lot-size anomalies where cumAmt/(cumVol*100) diverges wildly
+      if (Number.isFinite(vwap) && vwap > price * 0.5 && vwap < price * 1.5) {
+        avgPrice = vwap;
+      }
+    }
+
+    const time = Math.floor(Date.UTC(y, m - 1, d, hh, mm, 0) / 1000);
+    // Avoid duplicate timestamps within a day
+    if (points.length > 0 && points[points.length - 1].time === time) {
+      points[points.length - 1] = {
+        time,
+        date: dateStr,
+        hhmm: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        price,
+        avgPrice,
+        volume: points[points.length - 1].volume + deltaVol,
+        cumVolume: cumVol,
+        prevClose,
+      };
+    } else {
+      points.push({
+        time,
+        date: dateStr,
+        hhmm: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        price,
+        avgPrice,
+        volume: deltaVol,
+        cumVolume: cumVol,
+        prevClose,
+      });
+    }
+  }
+  return points;
+}
+
+interface TencentMinute1dResponse {
+  data?: Record<
+    string,
+    {
+      data?: {
+        date?: string;
+        data?: string[];
+      };
+      qt?: Record<string, string[]>;
+    }
+  >;
+}
+
+interface TencentMinute5dResponse {
+  data?: Record<
+    string,
+    {
+      data?: Array<{
+        date?: string;
+        prec?: string;
+        data?: string[];
+      }>;
+      qt?: Record<string, string[]>;
+    }
+  >;
+}
+
+export async function fetchIntradayBundle(
+  code: string,
+  market?: MarketPrefix,
+  fallbackPrevClose = 0,
+): Promise<IntradayBundle> {
+  const mkt = market ?? inferMarket(code);
+  const symbol = formatSymbol(code, mkt);
+  const ts = Date.now();
+
+  const [res1d, res5d] = await Promise.all([
+    fetch(`https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${symbol}&_=${ts}`),
+    fetch(`https://web.ifzq.gtimg.cn/appstock/app/day/query?code=${symbol}&_=${ts}`).catch(() => null),
+  ]);
+
+  if (!res1d.ok) {
+    throw new Error(`分时接口返回异常 (${res1d.status})`);
+  }
+
+  const json1d = (await res1d.json()) as TencentMinute1dResponse;
+  const node1d = json1d.data?.[symbol];
+  const qtArr = node1d?.qt?.[symbol];
+  const prevClose1d = (qtArr && toNum(qtArr[4])) || fallbackPrevClose;
+  const rawDate1d = node1d?.data?.date ?? '';
+  const rows1d = node1d?.data?.data ?? [];
+  const points1d = parseTencentMinuteDay(rawDate1d, rows1d, prevClose1d);
+
+  let points5d: IntradayPoint[] = [];
+  if (res5d && res5d.ok) {
+    try {
+      const json5d = (await res5d.json()) as TencentMinute5dResponse;
+      const days = json5d.data?.[symbol]?.data ?? [];
+      // Tencent returns 5D days newest-first; sort ascending chronologically
+      const sortedDays = [...days].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
+      const seenTimes = new Set<number>();
+      for (const dayItem of sortedDays) {
+        const dayPrec = toNum(dayItem.prec, prevClose1d);
+        const dayPts = parseTencentMinuteDay(dayItem.date ?? '', dayItem.data ?? [], dayPrec);
+        for (const p of dayPts) {
+          if (!seenTimes.has(p.time)) {
+            seenTimes.add(p.time);
+            points5d.push(p);
+          }
+        }
+      }
+    } catch {
+      points5d = points1d;
+    }
+  } else {
+    points5d = points1d;
+  }
+
+  return {
+    code,
+    symbol,
+    date: formatYmd(rawDate1d),
+    prevClose: prevClose1d,
+    points1d,
+    points5d,
+    fetchedAt: Date.now(),
+  };
 }

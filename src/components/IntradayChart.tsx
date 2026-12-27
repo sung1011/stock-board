@@ -1,0 +1,468 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BaselineSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import { BellRing, RefreshCw } from 'lucide-react';
+import { detectIntradayCrossings, selectVisibleIntradayLevels } from '../engine/intraday';
+import type {
+  IntradayBundle,
+  IntradayCrossing,
+  IntradayPoint,
+  StockAnalysis,
+  Timeframe,
+} from '../types/stock';
+
+interface IntradayChartProps {
+  analysis: StockAnalysis;
+  intraday: IntradayBundle | null;
+  loading: boolean;
+  mode: 'intraday' | 'intraday5d';
+  onTimeframeChange: (tf: Timeframe) => void;
+  theme: 'light' | 'dark';
+  alertEnabled: boolean;
+  onOpenAlertModal: () => void;
+}
+
+interface HoveredMinute {
+  point: IntradayPoint;
+  crossing: IntradayCrossing | null;
+}
+
+function fmtMinuteVol(lots: number): string {
+  if (lots >= 10000) return `${(lots / 10000).toFixed(2)}万手`;
+  return `${Math.round(lots)}手`;
+}
+
+export function IntradayChart({
+  analysis,
+  intraday,
+  loading,
+  mode,
+  onTimeframeChange,
+  theme,
+  alertEnabled,
+  onOpenAlertModal,
+}: IntradayChartProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [showVwap, setShowVwap] = useState(true);
+  const [showOrderLines, setShowOrderLines] = useState(true);
+  const [hovered, setHovered] = useState<HoveredMinute | null>(null);
+
+  const points = useMemo(() => {
+    if (!intraday) return [];
+    return mode === 'intraday' ? intraday.points1d : intraday.points5d;
+  }, [intraday, mode]);
+
+  const basePrevClose = useMemo(() => {
+    if (points.length === 0) return analysis.quote.prevClose;
+    return mode === 'intraday'
+      ? intraday?.prevClose || analysis.quote.prevClose
+      : points[0].prevClose || analysis.quote.prevClose;
+  }, [points, mode, intraday, analysis.quote.prevClose]);
+
+  const crossings = useMemo(
+    () => detectIntradayCrossings(points, analysis.orderPlan),
+    [points, analysis.orderPlan],
+  );
+
+  const crossingByTime = useMemo(() => {
+    const map = new Map<number, IntradayCrossing>();
+    for (const c of crossings) {
+      map.set(c.time, c);
+    }
+    return map;
+  }, [crossings]);
+
+  const levelVis = useMemo(
+    () => selectVisibleIntradayLevels(points, basePrevClose, analysis.orderPlan, analysis.position),
+    [points, basePrevClose, analysis.orderPlan, analysis.position],
+  );
+
+  const latestPoint = points.length > 0 ? points[points.length - 1] : null;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || points.length === 0) return;
+
+    const isDark = theme === 'dark';
+    const upColor = isDark ? '#f25c54' : '#d63638';
+    const downColor = isDark ? '#34b37a' : '#15803d';
+    const buyColor = isDark ? '#f87171' : '#c81e1e';
+    const sellColor = isDark ? '#60a5fa' : '#1d4ed8';
+    const gridColor = isDark ? '#1f2631' : '#eef1f5';
+    const borderColor = isDark ? '#2b3442' : '#dde3ea';
+    const textColor = isDark ? '#9aa6b8' : '#475569';
+
+    const chart = createChart(el, {
+      width: el.clientWidth,
+      height: el.clientHeight,
+      layout: {
+        background: { type: ColorType.Solid, color: isDark ? '#161b22' : '#ffffff' },
+        textColor,
+        fontFamily: "'Inter', 'Noto Sans SC', sans-serif",
+        fontSize: 11,
+        panes: {
+          separatorColor: borderColor,
+          separatorHoverColor: isDark ? '#475569' : '#94a3b8',
+          enableResize: true,
+        },
+      },
+      grid: {
+        vertLines: { color: gridColor },
+        horzLines: { color: gridColor },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { labelBackgroundColor: isDark ? '#334155' : '#0f172a' },
+        horzLine: { labelBackgroundColor: isDark ? '#334155' : '#0f172a' },
+      },
+      rightPriceScale: {
+        borderColor,
+        scaleMargins: { top: 0.1, bottom: 0.1 },
+      },
+      timeScale: {
+        borderColor,
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+        tickMarkFormatter: (t: UTCTimestamp) => {
+          const d = new Date((t as number) * 1000);
+          const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const dd = String(d.getUTCDate()).padStart(2, '0');
+          const hh = String(d.getUTCHours()).padStart(2, '0');
+          const min = String(d.getUTCMinutes()).padStart(2, '0');
+          if (mode === 'intraday5d') {
+            return hh === '09' && min === '30' ? `${mm}-${dd}` : `${hh}:${min}`;
+          }
+          return `${hh}:${min}`;
+        },
+      },
+      localization: {
+        locale: 'zh-CN',
+        timeFormatter: (t: UTCTimestamp) => {
+          const d = new Date((t as number) * 1000);
+          const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const dd = String(d.getUTCDate()).padStart(2, '0');
+          const hh = String(d.getUTCHours()).padStart(2, '0');
+          const min = String(d.getUTCMinutes()).padStart(2, '0');
+          return mode === 'intraday5d' ? `${mm}-${dd} ${hh}:${min}` : `${hh}:${min}`;
+        },
+      },
+    });
+
+    // Pane 0: Baseline Intraday Price Curve (Red above prevClose, Green below prevClose)
+    const priceSeries = chart.addSeries(
+      BaselineSeries,
+      {
+        baseValue: { type: 'price', price: basePrevClose },
+        topLineColor: upColor,
+        topFillColor1: isDark ? 'rgba(242, 92, 84, 0.22)' : 'rgba(214, 54, 56, 0.18)',
+        topFillColor2: 'rgba(214, 54, 56, 0.01)',
+        bottomLineColor: downColor,
+        bottomFillColor1: 'rgba(21, 128, 61, 0.01)',
+        bottomFillColor2: isDark ? 'rgba(52, 179, 122, 0.22)' : 'rgba(21, 128, 61, 0.18)',
+        lineWidth: 2,
+        priceLineVisible: true,
+        lastValueVisible: true,
+      },
+      0,
+    );
+
+    priceSeries.setData(
+      points.map((p) => ({
+        time: p.time as UTCTimestamp,
+        value: p.price,
+      })),
+    );
+
+    // Previous Close Baseline
+    if (basePrevClose > 0) {
+      priceSeries.createPriceLine({
+        price: basePrevClose,
+        color: isDark ? '#64748b' : '#94a3b8',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+        title: mode === 'intraday' ? `昨收 ${basePrevClose.toFixed(2)}` : `期初昨收 ${basePrevClose.toFixed(2)}`,
+      });
+    }
+
+    // Yellow VWAP Average Line (分时均价线)
+    if (showVwap) {
+      const vwapSeries = chart.addSeries(
+        LineSeries,
+        {
+          color: '#d97706',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        },
+        0,
+      );
+      vwapSeries.setData(
+        points.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.avgPrice,
+        })),
+      );
+    }
+
+    // Active Buy/Sell Price Lines (filtered to prevent far-off L3/L4 from squashing intraday Y-axis)
+    if (showOrderLines) {
+      for (const ln of levelVis.visibleLines) {
+        priceSeries.createPriceLine({
+          price: ln.price,
+          color:
+            ln.kind === 'buy'
+              ? buyColor
+              : ln.kind === 'sell'
+                ? sellColor
+                : isDark
+                  ? '#cbd5e1'
+                  : '#334155',
+          lineWidth: ln.kind === 'cost' ? 1 : 2,
+          lineStyle: ln.kind === 'cost' ? LineStyle.SparseDotted : LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: ln.title,
+        });
+      }
+    }
+
+    // Intraday B/S Crossing Markers
+    if (crossings.length > 0) {
+      const lcMarkers: SeriesMarker<Time>[] = crossings.map((c) => ({
+        time: c.time as UTCTimestamp,
+        position: c.kind === 'BUY_CROSS' ? 'belowBar' : 'aboveBar',
+        shape: c.kind === 'BUY_CROSS' ? 'arrowUp' : 'arrowDown',
+        color: c.kind === 'BUY_CROSS' ? buyColor : sellColor,
+        text: `${c.label} ${c.hhmm}`,
+        size: 1.15,
+      }));
+      createSeriesMarkers(priceSeries, lcMarkers);
+    }
+
+    // Pane 1: Per-minute Volume Histogram
+    const volFormatter = (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : `${Math.round(v)}`);
+    const volSeries = chart.addSeries(
+      HistogramSeries,
+      {
+        priceFormat: { type: 'custom', formatter: volFormatter },
+        priceLineVisible: false,
+        lastValueVisible: false,
+      },
+      1,
+    );
+    volSeries.setData(
+      points.map((p, idx) => {
+        const prevPx = idx > 0 ? points[idx - 1].price : p.prevClose;
+        return {
+          time: p.time as UTCTimestamp,
+          value: p.volume,
+          color:
+            p.price >= prevPx
+              ? isDark
+                ? 'rgba(242, 92, 84, 0.58)'
+                : 'rgba(214, 54, 56, 0.52)'
+              : isDark
+                ? 'rgba(52, 179, 122, 0.58)'
+                : 'rgba(21, 128, 61, 0.52)',
+        };
+      }),
+    );
+
+    const panes = chart.panes();
+    if (panes[0]) panes[0].setStretchFactor(0.73);
+    if (panes[1]) panes[1].setStretchFactor(0.27);
+    const pad = Math.max(8, Math.round(points.length * 0.04));
+    chart.timeScale().setVisibleLogicalRange({
+      from: -pad,
+      to: points.length - 1 + pad,
+    });
+
+    const ptByTime = new Map(points.map((p) => [p.time, p]));
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time) {
+        setHovered(null);
+        return;
+      }
+      const p = ptByTime.get(Number(param.time));
+      if (!p) {
+        setHovered(null);
+        return;
+      }
+      setHovered({
+        point: p,
+        crossing: crossingByTime.get(p.time) ?? null,
+      });
+    });
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) chart.applyOptions({ width, height });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      chart.remove();
+    };
+  }, [points, basePrevClose, showVwap, showOrderLines, levelVis.visibleLines, crossings, crossingByTime, mode, theme]);
+
+  const activePoint = hovered?.point ?? latestPoint;
+  const activeCrossing = hovered?.crossing ?? (crossings.length > 0 ? crossings[crossings.length - 1] : null);
+  const pctFromPrev =
+    activePoint && basePrevClose > 0
+      ? ((activePoint.price - basePrevClose) / basePrevClose) * 100
+      : null;
+
+  return (
+    <div className="panel">
+      {/* Shared Timeframe Toolbar */}
+      <div className="chart-toolbar">
+        <div className="toolbar-group">
+          <div className="segmented" role="tablist" aria-label="周期切换">
+            <button
+              id="btn-tf-intraday"
+              type="button"
+              className={`seg-btn ${mode === 'intraday' ? 'active' : ''}`}
+              onClick={() => onTimeframeChange('intraday')}
+            >
+              分时
+            </button>
+            <button
+              id="btn-tf-intraday5d"
+              type="button"
+              className={`seg-btn ${mode === 'intraday5d' ? 'active' : ''}`}
+              onClick={() => onTimeframeChange('intraday5d')}
+            >
+              5日
+            </button>
+            <button
+              id="btn-tf-daily"
+              type="button"
+              className="seg-btn"
+              onClick={() => onTimeframeChange('daily')}
+            >
+              日线
+            </button>
+            <button
+              id="btn-tf-weekly"
+              type="button"
+              className="seg-btn"
+              onClick={() => onTimeframeChange('weekly')}
+            >
+              周线
+            </button>
+          </div>
+        </div>
+
+        <div className="toolbar-group">
+          <button
+            id="toggle-vwap"
+            type="button"
+            className={`toggle-chip ${showVwap ? 'active' : ''}`}
+            onClick={() => setShowVwap((v) => !v)}
+          >
+            分时均价
+          </button>
+          <button
+            id="toggle-intraday-orders"
+            type="button"
+            className={`toggle-chip ${showOrderLines ? 'active' : ''}`}
+            onClick={() => setShowOrderLines((v) => !v)}
+          >
+            B/S 挂单线
+          </button>
+          <button
+            id="btn-intraday-alert-cfg"
+            type="button"
+            className={`toggle-chip ${alertEnabled ? 'active' : ''}`}
+            onClick={onOpenAlertModal}
+          >
+            <BellRing size={12} />
+            {alertEnabled ? '穿线报警已开' : '穿线报警已关'}
+          </button>
+        </div>
+      </div>
+
+      {/* Live Intraday Crosshair Legend */}
+      <div className="legend-bar mono">
+        {activePoint ? (
+          <>
+            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+              {activePoint.date} {activePoint.hhmm}
+            </span>
+            <span className={pctFromPrev !== null ? (pctFromPrev > 0 ? 'up' : pctFromPrev < 0 ? 'down' : 'flat') : ''}>
+              价 {activePoint.price.toFixed(2)}
+              {pctFromPrev !== null && ` (${pctFromPrev >= 0 ? '+' : ''}${pctFromPrev.toFixed(2)}%)`}
+            </span>
+            {showVwap && (
+              <span className="legend-item" style={{ color: '#d97706' }}>
+                <span className="legend-dot" style={{ background: '#d97706' }} />
+                均价 {activePoint.avgPrice.toFixed(2)}
+              </span>
+            )}
+            <span>昨收 {basePrevClose.toFixed(2)}</span>
+            <span>分时量 {fmtMinuteVol(activePoint.volume)}</span>
+            <span>累计 {fmtMinuteVol(activePoint.cumVolume)}</span>
+          </>
+        ) : (
+          <span>正在加载分时走势数据...</span>
+        )}
+      </div>
+
+      {/* Intraday Crossing Banner */}
+      {activeCrossing && (
+        <div className={`signal-callout ${activeCrossing.kind === 'BUY_CROSS' ? 'buy' : 'sell'}`}>
+          <strong>{activeCrossing.label}</strong>
+          <span>{mode === 'intraday' ? '今日分时穿越' : '5日分时穿越'}</span>
+          <span>·</span>
+          <span>{activeCrossing.detail}</span>
+        </div>
+      )}
+
+      {/* Intraday Canvas */}
+      <div className="chart-canvas-wrap compact">
+        {loading && points.length === 0 ? (
+          <div className="empty-state" style={{ height: '100%', justifyContent: 'center' }}>
+            <RefreshCw size={20} className="spin" />
+            <span>正在拉取 {analysis.position.name} 分时行情...</span>
+          </div>
+        ) : points.length === 0 ? (
+          <div className="empty-state" style={{ height: '100%', justifyContent: 'center' }}>
+            <span>暂无分时数据，请点击刷新重试</span>
+          </div>
+        ) : (
+          <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+        )}
+      </div>
+
+      {/* Intraday B/S Crossing & Offscreen Target Summary Footer */}
+      <div className="subchart-footer">
+        <div className="subchart-meta mono">
+          <span>
+            {crossings.length > 0
+              ? `${mode === 'intraday' ? '今日' : '近5日'}共触发 ${crossings.length} 次 B/S 穿线（最近：${crossings[crossings.length - 1].date.slice(5)} ${crossings[crossings.length - 1].hhmm} ${crossings[crossings.length - 1].label} @ ${crossings[crossings.length - 1].price.toFixed(2)}）`
+              : `${mode === 'intraday' ? '今日' : '近5日'}分时暂未穿过当前活跃 B/S 挂单线`}
+          </span>
+          {levelVis.offscreenHints.length > 0 && (
+            <span style={{ color: 'var(--text-muted)' }}>{levelVis.offscreenHints.join(' · ')}</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

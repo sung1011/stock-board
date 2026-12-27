@@ -1,5 +1,15 @@
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS, STORAGE_KEY } from '../config/defaults';
-import type { PortfolioConfig, StockPosition } from '../types/stock';
+import type { AlertRecord, AlertSettings, PortfolioConfig, StockPosition } from '../types/stock';
+
+const ALERT_SETTINGS_KEY = 's5_pro_r4_alert_settings_v1';
+const ALERT_RECORDS_KEY = 's5_pro_r4_alert_records_v1';
+
+export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
+  enabled: true,
+  soundEnabled: true,
+  browserNotifyEnabled: false,
+  tailConfirmReminder: true,
+};
 
 export function loadPortfolioConfig(): PortfolioConfig {
   try {
@@ -78,6 +88,47 @@ export function loadThemePreference(): 'light' | 'dark' {
 export function saveThemePreference(theme: 'light' | 'dark'): void {
   try {
     window.localStorage.setItem('s5_theme', theme);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAlertSettings(): AlertSettings {
+  try {
+    const raw = window.localStorage.getItem(ALERT_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_ALERT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AlertSettings>;
+    return {
+      ...DEFAULT_ALERT_SETTINGS,
+      ...parsed,
+    };
+  } catch {
+    return { ...DEFAULT_ALERT_SETTINGS };
+  }
+}
+
+export function saveAlertSettings(settings: AlertSettings): void {
+  try {
+    window.localStorage.setItem(ALERT_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAlertRecords(): AlertRecord[] {
+  try {
+    const raw = window.localStorage.getItem(ALERT_RECORDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AlertRecord[]).slice(0, 50) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAlertRecords(records: AlertRecord[]): void {
+  try {
+    window.localStorage.setItem(ALERT_RECORDS_KEY, JSON.stringify(records.slice(0, 50)));
   } catch {
     // ignore
   }

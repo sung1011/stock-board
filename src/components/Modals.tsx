@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, RotateCcw, Search, Upload, X } from 'lucide-react';
+import { Bell, BellRing, Check, Copy, Download, RotateCcw, Search, Trash2, Upload, Volume2, X } from 'lucide-react';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS } from '../config/defaults';
+import {
+  getBrowserNotifyStatus,
+  playAlertSound,
+  requestBrowserNotifyPermission,
+  type BrowserNotifyStatus,
+} from '../services/alerts';
 import { POPULAR_DIVIDEND_STOCKS, inferMarket, searchAStocks } from '../services/marketData';
-import type { PortfolioConfig, SearchCandidate } from '../types/stock';
+import type { AlertRecord, AlertSettings, PortfolioConfig, SearchCandidate } from '../types/stock';
 
 interface AddStockModalProps {
   existingCodes: string[];
@@ -587,6 +593,223 @@ export function InstallPwaModal({
         <div className="modal-footer">
           <button type="button" className="btn" onClick={onClose}>
             关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AlertCenterModalProps {
+  settings: AlertSettings;
+  records: AlertRecord[];
+  onUpdateSettings: (next: AlertSettings) => void;
+  onClearRecords: () => void;
+  onJumpToIntraday: (code: string) => void;
+  onClose: () => void;
+}
+
+export function AlertCenterModal({
+  settings,
+  records,
+  onUpdateSettings,
+  onClearRecords,
+  onJumpToIntraday,
+  onClose,
+}: AlertCenterModalProps) {
+  const [notifyPerm, setNotifyPerm] = useState<BrowserNotifyStatus>(() => getBrowserNotifyStatus());
+
+  const handleToggleBrowserNotify = async (checked: boolean) => {
+    if (!checked) {
+      onUpdateSettings({ ...settings, browserNotifyEnabled: false });
+      return;
+    }
+    const perm = await requestBrowserNotifyPermission();
+    setNotifyPerm(perm);
+    onUpdateSettings({
+      ...settings,
+      browserNotifyEnabled: perm === 'granted',
+    });
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ maxWidth: 560 }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="日内 B/S 穿线报警中心"
+      >
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <BellRing size={15} />
+            日内 B/S 穿线报警中心
+          </h2>
+          <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div className="diag-box" style={{ fontSize: 12 }}>
+            全持仓（2~8 只）统一监控：只要任意持仓现价<strong>下穿买点 B-L1~L4</strong>或<strong>上穿止盈 S</strong>即刻触发提醒（同股同档位当日去重；盘中不对 MA60 假破位报警）。电脑或手机保持页面打开即可自动生效。
+          </div>
+
+          <div className="alert-switches">
+            <label className="alert-switch-row">
+              <span>
+                <strong>启用盘中 B/S 穿线监控</strong>
+                <small>交易时段每 15~30 秒全持仓巡检</small>
+              </span>
+              <input
+                id="chk-alert-enabled"
+                type="checkbox"
+                checked={settings.enabled}
+                onChange={(e) => onUpdateSettings({ ...settings, enabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="alert-switch-row">
+              <span>
+                <strong>提示音提醒（Web Audio 离线合成）</strong>
+                <small>买点双音 / 止盈三音，点右侧测试可解锁手机音频</small>
+              </span>
+              <input
+                id="chk-alert-sound"
+                type="checkbox"
+                checked={settings.soundEnabled}
+                onChange={(e) => onUpdateSettings({ ...settings, soundEnabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="alert-switch-row">
+              <span>
+                <strong>浏览器系统桌面通知</strong>
+                <small>
+                  {notifyPerm === 'granted'
+                    ? '已授权 · 浏览器最小化后台标签页也可弹窗'
+                    : notifyPerm === 'denied'
+                      ? '已被浏览器禁用 · 请在地址栏站点设置中开启通知'
+                      : notifyPerm === 'unsupported'
+                        ? '当前浏览器不支持系统通知（仍支持页面横幅与声音）'
+                        : '勾选后将请求浏览器系统通知权限'}
+                </small>
+              </span>
+              <input
+                id="chk-alert-notify"
+                type="checkbox"
+                disabled={notifyPerm === 'unsupported' || notifyPerm === 'denied'}
+                checked={settings.browserNotifyEnabled && notifyPerm === 'granted'}
+                onChange={(e) => void handleToggleBrowserNotify(e.target.checked)}
+              />
+            </label>
+
+            <label className="alert-switch-row">
+              <span>
+                <strong>14:55 尾盘确认提醒</strong>
+                <small>遵守铁律 2：仅在 14:55 提醒核对 MA60 熔断与 MA120 状态</small>
+              </span>
+              <input
+                id="chk-alert-tail"
+                type="checkbox"
+                checked={settings.tailConfirmReminder}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, tailConfirmReminder: e.target.checked })
+                }
+              />
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              id="btn-test-buy-sound"
+              type="button"
+              className="btn btn-sm btn-buy"
+              onClick={() => playAlertSound('BUY_CROSS')}
+            >
+              <Volume2 size={13} />
+              测试买点提示音
+            </button>
+            <button
+              id="btn-test-sell-sound"
+              type="button"
+              className="btn btn-sm btn-sell"
+              onClick={() => playAlertSound('SELL_CROSS')}
+            >
+              <Volume2 size={13} />
+              测试止盈提示音
+            </button>
+            {records.length > 0 && (
+              <button
+                id="btn-clear-alerts"
+                type="button"
+                className="btn btn-sm"
+                style={{ marginLeft: 'auto' }}
+                onClick={onClearRecords}
+              >
+                <Trash2 size={13} />
+                清空并重置今日去重
+              </button>
+            )}
+          </div>
+
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+              已触发报警记录（{records.length}）
+            </div>
+            {records.length === 0 ? (
+              <div className="diag-box" style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 18 }}>
+                <Bell size={18} style={{ opacity: 0.45, marginBottom: 4 }} />
+                <div>暂无穿线报警记录，持仓触及或穿过 B/S 挂单线后会自动记录于此。</div>
+              </div>
+            ) : (
+              <div className="alert-log-list">
+                {records.map((rec) => (
+                  <div key={rec.id} className="alert-log-item">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <span
+                        className={`badge ${
+                          rec.kind === 'BUY_CROSS'
+                            ? 'badge-buy-solid'
+                            : rec.kind === 'SELL_CROSS'
+                              ? 'badge-sell-solid'
+                              : 'badge-r4-sell'
+                        } mono`}
+                      >
+                        {rec.label}
+                      </span>
+                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {rec.date} {rec.timestamp}
+                      </span>
+                      {rec.code !== 'MARKET' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ marginLeft: 'auto', height: 24, padding: '0 8px', fontSize: 11 }}
+                          onClick={() => {
+                            onJumpToIntraday(rec.code);
+                            onClose();
+                          }}
+                        >
+                          看分时
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-primary)', marginTop: 4 }}>
+                      {rec.message}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            完成
           </button>
         </div>
       </div>

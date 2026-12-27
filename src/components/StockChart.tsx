@@ -929,6 +929,22 @@ export function StockChart({
         <div className="toolbar-group">
           <div className="segmented" role="tablist" aria-label="周期切换">
             <button
+              id="btn-tf-intraday"
+              type="button"
+              className="seg-btn"
+              onClick={() => onTimeframeChange('intraday')}
+            >
+              分时
+            </button>
+            <button
+              id="btn-tf-intraday5d"
+              type="button"
+              className="seg-btn"
+              onClick={() => onTimeframeChange('intraday5d')}
+            >
+              5日
+            </button>
+            <button
               id="btn-tf-daily"
               type="button"
               className={`seg-btn ${timeframe === 'daily' ? 'active' : ''}`}
