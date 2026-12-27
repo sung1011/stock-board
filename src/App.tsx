@@ -7,9 +7,7 @@ import {
   FileText,
   LayoutGrid,
   LineChart,
-  Minus,
   Moon,
-  Plus,
   RefreshCw,
   Settings2,
   Smartphone,
@@ -665,29 +663,6 @@ export function App() {
                 安装 App
               </button>
             )}
-
-            <button
-              id="btn-add-stock"
-              type="button"
-              className="btn btn-primary"
-              disabled={config.stocks.length >= MAX_HOLDINGS}
-              onClick={() => setShowAddModal(true)}
-            >
-              <Plus size={14} />
-              加股 ({config.stocks.length}/{MAX_HOLDINGS})
-            </button>
-
-            <button
-              id="btn-remove-stock-top"
-              type="button"
-              className="btn"
-              disabled={config.stocks.length <= MIN_HOLDINGS}
-              onClick={() => setShowRemoveModal(true)}
-              title={config.stocks.length <= MIN_HOLDINGS ? '至少保留 1 只持仓股' : '移出持仓股票'}
-            >
-              <Minus size={14} />
-              减股
-            </button>
 
             <button
               id="btn-alert-center"

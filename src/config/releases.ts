@@ -12,9 +12,14 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.7',
+    date: '2026-12-27',
+    summary: '精简顶部工具栏，移除重复的加股/减股按钮，统一收口在左侧持仓看板操作。',
+  },
+  {
     version: 'v1.6',
     date: '2026-12-27',
-    summary: '新增版本更新红点通知与一句话更新说明，并在顶部及持仓卡片补齐「减股」移出入口。',
+    summary: '新增版本更新红点通知与一句话更新说明，并在持仓看板补齐「减股」移出入口。',
   },
   {
     version: 'v1.5',
