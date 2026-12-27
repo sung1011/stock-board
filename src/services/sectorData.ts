@@ -8,6 +8,16 @@ import type {
   SectorSortKey,
 } from '../types/sector';
 import type { StockPosition } from '../types/stock';
+import {
+  CACHE_SCHEMA_VERSION,
+  evaluateSectorIntradayFreshness,
+  loadCachedSectorIntraday,
+  loadCachedSectorIntradayBatch,
+  loadCachedSectorQuotes,
+  saveCachedSectorIntraday,
+  saveCachedSectorQuotes,
+  type CachedSectorIntradayRecord,
+} from './marketCache';
 import { fetchIfzqJson, parseTencentMinuteDay } from './marketData';
 
 function toNum(v: string | number | undefined, fallback = 0): number {
@@ -123,9 +133,14 @@ async function fetchQtBatch(
   return parseTencentSectorQuotePayload(text, defsBySymbol);
 }
 
+export async function loadPersistedSectorQuotes(): Promise<Record<string, SectorQuote> | null> {
+  const rec = await loadCachedSectorQuotes();
+  return rec?.quotes ?? null;
+}
+
 /**
  * Fetches live quotes for all 31 Shenwan industries, curated hot themes, and market benchmarks
- * in 2 fast parallel CORS-native requests.
+ * in 2 fast parallel CORS-native requests, and persists the latest snapshot in IndexedDB.
  */
 export async function fetchAllSectorQuotes(): Promise<{
   quotes: Record<string, SectorQuote>;
@@ -152,6 +167,8 @@ export async function fetchAllSectorQuotes(): Promise<{
   ]);
 
   const quotes = { ...resA, ...resB };
+  await saveCachedSectorQuotes(quotes);
+
   return {
     quotes,
     benchmarks: {
@@ -182,7 +199,6 @@ interface TencentMinute5dRes {
 }
 
 const intradayCache = new Map<string, SectorIntradaySeries>();
-const INTRADAY_TTL_MS = 25_000;
 
 export function clearSectorCaches(): void {
   intradayCache.clear();
@@ -204,16 +220,10 @@ export function toPctSeries(
   }));
 }
 
-export async function fetchSectorIntraday(
+async function fetchSectorIntradayNetwork(
   symbol: string,
   fallbackPrevClose = 0,
-  forceRefresh = false,
 ): Promise<SectorIntradaySeries> {
-  const cached = intradayCache.get(symbol);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < INTRADAY_TTL_MS) {
-    return cached;
-  }
-
   const ts = Date.now();
   const [json1d, json5d] = await Promise.all([
     fetchIfzqJson<TencentMinute1dRes>([`/appstock/app/minute/query?code=${symbol}&_=${ts}`]),
@@ -274,36 +284,146 @@ export async function fetchSectorIntraday(
     fetchedAt: Date.now(),
   };
   intradayCache.set(symbol, series);
+  await saveCachedSectorIntraday(series);
   return series;
 }
 
+export async function fetchSectorIntraday(
+  symbol: string,
+  fallbackPrevClose = 0,
+  forceRefresh = false,
+  options?: { liveQuote?: SectorQuote; isTrading?: boolean },
+): Promise<SectorIntradaySeries> {
+  const sym = symbol.toLowerCase();
+  const isTrading = options?.isTrading ?? true;
+  const nowMs = Date.now();
+
+  const mem = intradayCache.get(sym);
+  const memRec: CachedSectorIntradayRecord | null = mem
+    ? { schemaVersion: CACHE_SCHEMA_VERSION, cachedAt: mem.fetchedAt, series: mem }
+    : null;
+  if (
+    evaluateSectorIntradayFreshness(memRec, options?.liveQuote, nowMs, isTrading, forceRefresh) === 'fresh' &&
+    mem
+  ) {
+    return mem;
+  }
+
+  const persisted = await loadCachedSectorIntraday(sym);
+  if (
+    evaluateSectorIntradayFreshness(persisted, options?.liveQuote, nowMs, isTrading, forceRefresh) === 'fresh' &&
+    persisted
+  ) {
+    intradayCache.set(sym, persisted.series);
+    return persisted.series;
+  }
+
+  try {
+    return await fetchSectorIntradayNetwork(sym, fallbackPrevClose);
+  } catch (err) {
+    if (persisted?.series) return persisted.series;
+    if (mem) return mem;
+    throw err;
+  }
+}
+
+export interface SectorIntradayBatchResult {
+  series: Record<string, SectorIntradaySeries>;
+  cacheHits: number;
+  networkFetches: number;
+}
+
 /**
- * Concurrency-bounded batch intraday fetcher for visible top sectors + selected overlay sectors.
+ * SWR + IndexedDB-backed concurrency-bounded batch intraday fetcher for visible top sectors
+ * + selected overlay sectors + benchmark.
+ * - Immediately hydrates persisted curves via `onInstantCached` (< 30ms).
+ * - Off-hours / weekends: 0 intraday network requests once closed session is cached!
+ * - Trading hours: refreshes any curve older than 25s.
  */
 export async function fetchSectorIntradayBatch(
   symbols: string[],
-  prevCloseMap: Record<string, number>,
-  forceRefresh = false,
-  concurrency = 6,
-): Promise<Record<string, SectorIntradaySeries>> {
-  const unique = Array.from(new Set(symbols.filter(Boolean)));
-  const results: Record<string, SectorIntradaySeries> = {};
-  let idx = 0;
+  quotesMap: Record<string, SectorQuote>,
+  options?: {
+    isTrading?: boolean;
+    forceRefresh?: boolean;
+    concurrency?: number;
+    onInstantCached?: (cached: Record<string, SectorIntradaySeries>) => void;
+  },
+): Promise<SectorIntradayBatchResult> {
+  const unique = Array.from(new Set(symbols.map((s) => s.toLowerCase()).filter(Boolean)));
+  const isTrading = options?.isTrading ?? true;
+  const forceRefresh = options?.forceRefresh ?? false;
+  const concurrency = options?.concurrency ?? 6;
 
+  const results: Record<string, SectorIntradaySeries> = {};
+  if (unique.length === 0) {
+    return { series: results, cacheHits: 0, networkFetches: 0 };
+  }
+
+  const persistedMap = await loadCachedSectorIntradayBatch(unique);
+  const nowMs = Date.now();
+  const instantCached: Record<string, SectorIntradaySeries> = {};
+  const toFetch: string[] = [];
+  let cacheHits = 0;
+  let networkFetches = 0;
+
+  for (const sym of unique) {
+    const mem = intradayCache.get(sym);
+    const idbRec = persistedMap[sym] ?? null;
+
+    // Pick whichever cached copy is newer
+    let bestRec: CachedSectorIntradayRecord | null = idbRec;
+    if (mem && (!bestRec || mem.fetchedAt >= bestRec.cachedAt)) {
+      bestRec = { schemaVersion: CACHE_SCHEMA_VERSION, cachedAt: mem.fetchedAt, series: mem };
+    }
+
+    if (bestRec?.series) {
+      instantCached[sym] = bestRec.series;
+    }
+
+    const decision = evaluateSectorIntradayFreshness(
+      bestRec,
+      quotesMap[sym],
+      nowMs,
+      isTrading,
+      forceRefresh,
+    );
+
+    if (decision === 'fresh' && bestRec?.series) {
+      intradayCache.set(sym, bestRec.series);
+      results[sym] = bestRec.series;
+      cacheHits++;
+    } else {
+      toFetch.push(sym);
+    }
+  }
+
+  if (Object.keys(instantCached).length > 0) {
+    options?.onInstantCached?.(instantCached);
+  }
+
+  let idx = 0;
   async function worker() {
-    while (idx < unique.length) {
-      const sym = unique[idx++];
+    while (idx < toFetch.length) {
+      const sym = toFetch[idx++];
       try {
-        results[sym] = await fetchSectorIntraday(sym, prevCloseMap[sym] ?? 0, forceRefresh);
+        results[sym] = await fetchSectorIntradayNetwork(sym, quotesMap[sym]?.prevClose ?? 0);
+        networkFetches++;
       } catch {
-        // Keep partial successes resilient
+        // Graceful fallback to stale cached series on transient network error
+        if (instantCached[sym]) {
+          results[sym] = instantCached[sym];
+        }
       }
     }
   }
 
-  const workerCount = Math.min(concurrency, unique.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  return results;
+  if (toFetch.length > 0) {
+    const workerCount = Math.min(concurrency, toFetch.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  }
+
+  return { series: results, cacheHits, networkFetches };
 }
 
 export function sortSectors(

@@ -13,6 +13,7 @@ import {
   computeDivergingBarPct,
   fetchAllSectorQuotes,
   fetchSectorIntradayBatch,
+  loadPersistedSectorQuotes,
   sortSectors,
 } from '../services/sectorData';
 import type {
@@ -67,6 +68,7 @@ export function SectorBoard({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [intradayCacheHint, setIntradayCacheHint] = useState<{ label: string; isHit: boolean } | null>(null);
   const [manualRefreshCount, setManualRefreshCount] = useState(0);
 
   // Manual user overlay selections per category; null means auto-pick Top 3
@@ -170,19 +172,38 @@ export function SectorBoard({
     }
   }, [applyFetchedQuotes]);
 
-  // Initial fetch on mount & respond to topbar manual refresh signal
+  // SWR mount: hydrate persisted sector quotes instantly from IndexedDB while refreshing live quotes
   const prevRefreshSig = useRef(refreshSignal);
+  const liveQuotesArrivedRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
     const isManualSignal = refreshSignal !== prevRefreshSig.current;
     prevRefreshSig.current = refreshSignal;
 
+    if (!isManualSignal && Object.keys(quotesRef.current).length === 0) {
+      loadPersistedSectorQuotes()
+        .then((cached) => {
+          if (cancelled || liveQuotesArrivedRef.current || !cached) return;
+          setQuotes(cached);
+          setLoadingQuotes(false);
+          setLastUpdated((prev) => prev || '本地缓存');
+        })
+        .catch(() => {});
+    }
+
     fetchAllSectorQuotes()
       .then(({ quotes: fetched }) => {
-        if (!cancelled) applyFetchedQuotes(fetched, isManualSignal);
+        if (cancelled) return;
+        liveQuotesArrivedRef.current = true;
+        applyFetchedQuotes(fetched, isManualSignal);
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (cancelled) return;
+        if (Object.keys(quotesRef.current).length > 0) {
+          setLastUpdated((prev) => (prev && prev !== '本地缓存' ? prev : '离线缓存'));
+          setLoadingQuotes(false);
+          setRefreshing(false);
+        } else {
           setError(err instanceof Error ? err.message : '板块行情拉取失败');
           setLoadingQuotes(false);
           setRefreshing(false);
@@ -233,20 +254,34 @@ export function SectorBoard({
     const force = manualRefreshCount !== prevManualCountRef.current;
     prevManualCountRef.current = manualRefreshCount;
     const syms = requiredKey.split(',');
-    const prevCloseMap: Record<string, number> = {};
-    for (const sym of syms) {
-      prevCloseMap[sym] = quotesRef.current[sym]?.prevClose ?? 0;
-    }
 
-    fetchSectorIntradayBatch(syms, prevCloseMap, force, 6).then((fetched) => {
-      if (cancelled || Object.keys(fetched).length === 0) return;
-      setIntradayMap((prev) => ({ ...prev, ...fetched }));
+    fetchSectorIntradayBatch(syms, quotesRef.current, {
+      isTrading,
+      forceRefresh: force,
+      concurrency: 6,
+      onInstantCached: (cached) => {
+        if (!cancelled) {
+          setIntradayMap((prev) => ({ ...prev, ...cached }));
+        }
+      },
+    }).then(({ series, cacheHits, networkFetches }) => {
+      if (cancelled) return;
+      if (Object.keys(series).length > 0) {
+        setIntradayMap((prev) => ({ ...prev, ...series }));
+      }
+      if (cacheHits > 0 && networkFetches === 0) {
+        setIntradayCacheHint({ label: `分时缓存命中 ${cacheHits}（0次拉取）`, isHit: true });
+      } else if (networkFetches > 0 && cacheHits > 0) {
+        setIntradayCacheHint({ label: `缓存 ${cacheHits} · 更新 ${networkFetches}`, isHit: true });
+      } else if (networkFetches > 0) {
+        setIntradayCacheHint({ label: `已缓存 ${networkFetches} 个分时`, isHit: false });
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [requiredKey, lastUpdated, manualRefreshCount]);
+  }, [requiredKey, lastUpdated, manualRefreshCount, isTrading]);
 
   const handleToggleOverlay = useCallback(
     (symbol: string) => {
@@ -371,6 +406,16 @@ export function SectorBoard({
               />
             </div>
           </div>
+
+          {intradayCacheHint && (
+            <span
+              id="sector-cache-badge"
+              className={`badge mono ${intradayCacheHint.isHit ? 'badge-r4-buy' : 'badge-neutral'}`}
+              title="板块分时 IndexedDB 本地缓存状态（休市/周末命中缓存零重拉，盘中 25s 刷新）"
+            >
+              {intradayCacheHint.label}
+            </span>
+          )}
 
           <button
             id="btn-sector-refresh"

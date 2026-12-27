@@ -1,3 +1,4 @@
+import type { SectorIntradaySeries, SectorQuote } from '../types/sector';
 import type { BondYieldPoint, DailyBar, LiveQuote, StockMarketBundle } from '../types/stock';
 
 const DB_NAME = 's5_stock_board_cache';
@@ -8,10 +9,13 @@ export const CACHE_SCHEMA_VERSION = 1;
 const BUNDLE_PREFIX = 'bundle:';
 const EXT_DAILY_PREFIX = 'extDaily:';
 const BOND_YIELDS_KEY = 'bondYields';
+const SECTOR_QUOTES_KEY = 'sectorQuotes';
+const SECTOR_INTRADAY_PREFIX = 'sectorIntraday:';
 
 const BOND_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const TRADING_MAX_AGE_MS = 18 * 60 * 60 * 1000; // 18 hours within same trading day
 const OFF_HOURS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days across weekends / holidays if tradeDate unchanged
+const SECTOR_TRADING_INTRADAY_TTL_MS = 25 * 1000; // 25s during active A-share trading session
 
 export interface CachedBundleRecord {
   schemaVersion: number;
@@ -31,11 +35,26 @@ export interface CachedBondYieldsRecord {
   points: BondYieldPoint[];
 }
 
+export interface CachedSectorQuotesRecord {
+  schemaVersion: number;
+  cachedAt: number;
+  tradeDate: string;
+  quotes: Record<string, SectorQuote>;
+}
+
+export interface CachedSectorIntradayRecord {
+  schemaVersion: number;
+  cachedAt: number;
+  series: SectorIntradaySeries;
+}
+
 export interface MarketCacheStats {
   supported: boolean;
   bundleCount: number;
   extendedCount: number;
   hasBondYields: boolean;
+  hasSectorQuotes: boolean;
+  sectorIntradayCount: number;
   approxKb: number;
   latestCachedAt: number | null;
 }
@@ -45,6 +64,8 @@ export type CacheFreshnessDecision =
   | 'fresh_merge_quote'
   | 'stale_revalidate'
   | 'offline_fallback';
+
+export type SectorIntradayFreshness = 'miss' | 'fresh' | 'stale';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -186,6 +207,98 @@ export async function saveCachedBondYields(points: BondYieldPoint[]): Promise<vo
   await idbSet(BOND_YIELDS_KEY, rec);
 }
 
+export async function loadCachedSectorQuotes(): Promise<CachedSectorQuotesRecord | null> {
+  const rec = await idbGet<CachedSectorQuotesRecord>(SECTOR_QUOTES_KEY);
+  if (
+    !rec ||
+    rec.schemaVersion !== CACHE_SCHEMA_VERSION ||
+    !rec.quotes ||
+    Object.keys(rec.quotes).length === 0
+  ) {
+    return null;
+  }
+  return rec;
+}
+
+export async function saveCachedSectorQuotes(quotes: Record<string, SectorQuote>): Promise<void> {
+  const values = Object.values(quotes);
+  if (values.length === 0) return;
+  let latestTradeDate = '';
+  for (const q of values) {
+    if (q.tradeDate && q.tradeDate > latestTradeDate) {
+      latestTradeDate = q.tradeDate;
+    }
+  }
+  const rec: CachedSectorQuotesRecord = {
+    schemaVersion: CACHE_SCHEMA_VERSION,
+    cachedAt: Date.now(),
+    tradeDate: latestTradeDate,
+    quotes,
+  };
+  await idbSet(SECTOR_QUOTES_KEY, rec);
+}
+
+export async function loadCachedSectorIntraday(symbol: string): Promise<CachedSectorIntradayRecord | null> {
+  const rec = await idbGet<CachedSectorIntradayRecord>(`${SECTOR_INTRADAY_PREFIX}${symbol.toLowerCase()}`);
+  if (
+    !rec ||
+    rec.schemaVersion !== CACHE_SCHEMA_VERSION ||
+    !rec.series ||
+    !Array.isArray(rec.series.points1d) ||
+    rec.series.points1d.length === 0
+  ) {
+    return null;
+  }
+  return rec;
+}
+
+export async function loadCachedSectorIntradayBatch(
+  symbols: string[],
+): Promise<Record<string, CachedSectorIntradayRecord>> {
+  const out: Record<string, CachedSectorIntradayRecord> = {};
+  if (symbols.length === 0) return out;
+  const db = await openCacheDb();
+  if (!db) return out;
+
+  return new Promise<Record<string, CachedSectorIntradayRecord>>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      for (const rawSym of symbols) {
+        const sym = rawSym.toLowerCase();
+        const req = store.get(`${SECTOR_INTRADAY_PREFIX}${sym}`);
+        req.onsuccess = () => {
+          const rec = req.result as CachedSectorIntradayRecord | undefined;
+          if (
+            rec &&
+            rec.schemaVersion === CACHE_SCHEMA_VERSION &&
+            rec.series &&
+            Array.isArray(rec.series.points1d) &&
+            rec.series.points1d.length > 0
+          ) {
+            out[sym] = rec;
+          }
+        };
+      }
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => resolve(out);
+      tx.onabort = () => resolve(out);
+    } catch {
+      resolve(out);
+    }
+  });
+}
+
+export async function saveCachedSectorIntraday(series: SectorIntradaySeries): Promise<void> {
+  if (!series || series.points1d.length === 0) return;
+  const rec: CachedSectorIntradayRecord = {
+    schemaVersion: CACHE_SCHEMA_VERSION,
+    cachedAt: Date.now(),
+    series,
+  };
+  await idbSet(`${SECTOR_INTRADAY_PREFIX}${series.symbol.toLowerCase()}`, rec);
+}
+
 export async function getMarketCacheStats(): Promise<MarketCacheStats> {
   if (typeof indexedDB === 'undefined') {
     return {
@@ -193,6 +306,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
       bundleCount: 0,
       extendedCount: 0,
       hasBondYields: false,
+      hasSectorQuotes: false,
+      sectorIntradayCount: 0,
       approxKb: 0,
       latestCachedAt: null,
     };
@@ -204,6 +319,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
       bundleCount: 0,
       extendedCount: 0,
       hasBondYields: false,
+      hasSectorQuotes: false,
+      sectorIntradayCount: 0,
       approxKb: 0,
       latestCachedAt: null,
     };
@@ -222,6 +339,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
         let bundleCount = 0;
         let extendedCount = 0;
         let hasBondYields = false;
+        let hasSectorQuotes = false;
+        let sectorIntradayCount = 0;
         let totalBytes = 0;
         let latestCachedAt: number | null = null;
 
@@ -231,6 +350,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
           if (k.startsWith(BUNDLE_PREFIX)) bundleCount++;
           else if (k.startsWith(EXT_DAILY_PREFIX)) extendedCount++;
           else if (k === BOND_YIELDS_KEY) hasBondYields = true;
+          else if (k === SECTOR_QUOTES_KEY) hasSectorQuotes = true;
+          else if (k.startsWith(SECTOR_INTRADAY_PREFIX)) sectorIntradayCount++;
 
           if (v && typeof v.cachedAt === 'number') {
             latestCachedAt = latestCachedAt === null ? v.cachedAt : Math.max(latestCachedAt, v.cachedAt);
@@ -247,6 +368,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
           bundleCount,
           extendedCount,
           hasBondYields,
+          hasSectorQuotes,
+          sectorIntradayCount,
           approxKb: Math.round(totalBytes / 1024),
           latestCachedAt,
         });
@@ -257,6 +380,8 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
           bundleCount: 0,
           extendedCount: 0,
           hasBondYields: false,
+          hasSectorQuotes: false,
+          sectorIntradayCount: 0,
           approxKb: 0,
           latestCachedAt: null,
         });
@@ -266,11 +391,100 @@ export async function getMarketCacheStats(): Promise<MarketCacheStats> {
         bundleCount: 0,
         extendedCount: 0,
         hasBondYields: false,
+        hasSectorQuotes: false,
+        sectorIntradayCount: 0,
         approxKb: 0,
         latestCachedAt: null,
       });
     }
   });
+}
+
+function hhmmToMinutes(hhmm: string): number | null {
+  const m = hhmm.match(/^(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  return hh * 60 + mm;
+}
+
+function extractQuoteHhmm(timestamp?: string): string | null {
+  if (!timestamp) return null;
+  const m = timestamp.match(/\b(\d{2}:\d{2})/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Pure cache freshness policy for sector intraday (1D/5D) curves:
+ * - During active trading hours: fresh for 25s, then stale to pull new minute ticks.
+ * - Off-hours / weekends / lunch break:
+ *   * New trading day (liveQuote.tradeDate > series.date) -> 'stale'
+ *   * Complete closed day (last point >= 14:59) or caught up with liveQuote timestamp & price -> 'fresh' (0 network calls!)
+ *   * Partial earlier intraday capture that fell behind liveQuote -> 'stale' (pull remaining session)
+ */
+export function evaluateSectorIntradayFreshness(
+  cached: CachedSectorIntradayRecord | null,
+  liveQuote: SectorQuote | undefined,
+  nowMs: number,
+  isTrading: boolean,
+  forceRefresh = false,
+): SectorIntradayFreshness {
+  if (forceRefresh) return 'stale';
+  if (
+    !cached ||
+    cached.schemaVersion !== CACHE_SCHEMA_VERSION ||
+    !cached.series ||
+    !Array.isArray(cached.series.points1d) ||
+    cached.series.points1d.length === 0
+  ) {
+    return 'miss';
+  }
+
+  if (isTrading) {
+    return nowMs - cached.cachedAt < SECTOR_TRADING_INTRADAY_TTL_MS ? 'fresh' : 'stale';
+  }
+
+  // Off-hours / weekends / lunch break
+  if (nowMs - cached.cachedAt > OFF_HOURS_MAX_AGE_MS) {
+    return 'stale';
+  }
+
+  if (!liveQuote || !liveQuote.tradeDate) {
+    return 'fresh';
+  }
+
+  if (liveQuote.tradeDate > cached.series.date) {
+    return 'stale';
+  }
+
+  const lastPt = cached.series.points1d[cached.series.points1d.length - 1];
+  const lastMins = hhmmToMinutes(lastPt.hhmm);
+
+  // Full closed A-share session (last bar at 14:59 / 15:00) on the latest tradeDate -> finalized!
+  if (lastMins !== null && lastMins >= 14 * 60 + 59) {
+    return 'fresh';
+  }
+
+  // Partial session (e.g. lunch break 11:30 or cached mid-morning): verify it caught up with liveQuote
+  const quoteHhmm = extractQuoteHhmm(liveQuote.timestamp);
+  const quoteMins = quoteHhmm ? hhmmToMinutes(quoteHhmm) : null;
+  if (quoteMins !== null && lastMins !== null) {
+    // Clamp post-close settlement timestamps (e.g. 15:05 / 16:14) to 15:00 market close
+    const effectiveQuoteMins = Math.min(quoteMins, 15 * 60);
+    if (effectiveQuoteMins - lastMins > 2) {
+      return 'stale';
+    }
+  }
+
+  if (liveQuote.price > 0 && lastPt.price > 0) {
+    const relDiff = Math.abs(liveQuote.price - lastPt.price) / liveQuote.price;
+    if (relDiff > 0.0008) {
+      return 'stale';
+    }
+  }
+
+  return 'fresh';
 }
 
 /**

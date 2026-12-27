@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.15',
+    date: '2026-12-27',
+    summary: '「板块日内」接入 IndexedDB 持久化缓存（SWR 秒开），休市与周末再次打开直接复用本地分时曲线，零重复拉取分时接口。',
+  },
+  {
     version: 'v1.14',
     date: '2026-12-27',
     summary: '同步 Colab 最新 S5-Pro × R4-Reserve 策略：升级「干净年度股息率」防 365D 重叠虚高，并新增在途马丁「预留救命子弹」安全审计。',

@@ -591,9 +591,11 @@ export function PortfolioSettingsModal({
                   ? '正在检测本地缓存...'
                   : !cacheStats.supported
                     ? '当前浏览器不支持 IndexedDB，每次打开将全量拉取'
-                    : cacheStats.bundleCount > 0
+                    : cacheStats.bundleCount > 0 || cacheStats.sectorIntradayCount > 0
                       ? `已缓存 ${cacheStats.bundleCount} 只股票${
                           cacheStats.extendedCount > 0 ? ` + ${cacheStats.extendedCount} 只5年回测库` : ''
+                        }${
+                          cacheStats.sectorIntradayCount > 0 ? ` + ${cacheStats.sectorIntradayCount} 个板块分时` : ''
                         } · 约 ${Math.max(1, cacheStats.approxKb)} KB${
                           cacheBootSummary ? ` · ${cacheBootSummary}` : ' · 同交易日二次打开秒开'
                         }`

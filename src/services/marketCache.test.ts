@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { SectorQuote } from '../types/sector';
 import type { LiveQuote, StockMarketBundle } from '../types/stock';
 import {
   CACHE_SCHEMA_VERSION,
   evaluateBundleCacheFreshness,
+  evaluateSectorIntradayFreshness,
   type CachedBundleRecord,
+  type CachedSectorIntradayRecord,
 } from './marketCache';
 
 function makeQuote(tradeDate: string, price: number, prevClose: number): LiveQuote {
@@ -132,5 +135,96 @@ describe('marketCache SWR freshness policy', () => {
     const incomplete = makeCachedBundle('2026-12-25', 54.3, 0, now - 1000);
     incomplete.bundle.monthlyBars = [];
     expect(evaluateBundleCacheFreshness(incomplete, makeQuote('2026-12-25', 54.93, 54.3), now, false)).toBe('miss');
+  });
+});
+
+function makeSectorQuote(tradeDate: string, timestamp: string, price: number): SectorQuote {
+  return {
+    symbol: 'pt01801790',
+    name: '非银金融',
+    category: 'shenwan',
+    price,
+    prevClose: 1594.45,
+    open: 1595,
+    high: Math.max(price, 1600),
+    low: Math.min(price, 1590),
+    change: price - 1594.45,
+    changePct: ((price - 1594.45) / 1594.45) * 100,
+    amountYi: 263,
+    turnoverRate: 0.6,
+    volRatio: 1.1,
+    change5d: 0.8,
+    change20d: -1.2,
+    changeYtd: 5,
+    speed: 0,
+    timestamp,
+    tradeDate,
+  };
+}
+
+function makeSectorIntradayRec(
+  date: string,
+  lastHhmm: string,
+  lastPrice: number,
+  cachedAt: number,
+): CachedSectorIntradayRecord {
+  return {
+    schemaVersion: CACHE_SCHEMA_VERSION,
+    cachedAt,
+    series: {
+      symbol: 'pt01801790',
+      date,
+      prevClose1d: 1594.45,
+      prevClose5d: 1594.45,
+      points1d: [
+        { time: 1, date, hhmm: '09:30', price: 1595, pct: 0.03, volume: 100 },
+        { time: 2, date, hhmm: lastHhmm, price: lastPrice, pct: ((lastPrice - 1594.45) / 1594.45) * 100, volume: 200 },
+      ],
+      points5d: [],
+      derivedChange5d: 0.8,
+      fetchedAt: cachedAt,
+    },
+  };
+}
+
+describe('sector intraday IndexedDB freshness policy', () => {
+  it('reuses finalized full-day sector curves off-hours and on weekends with 0 refetches', () => {
+    const fridayClose = Date.UTC(2026, 11, 25, 7, 10, 0);
+    const sundayNow = Date.UTC(2026, 11, 27, 4, 0, 0);
+    const rec = makeSectorIntradayRec('2026-12-25', '15:00', 1607.49, fridayClose);
+    const live = makeSectorQuote('2026-12-25', '2026-12-25 15:03:00', 1607.49);
+
+    expect(evaluateSectorIntradayFreshness(rec, live, sundayNow, false)).toBe('fresh');
+    expect(evaluateSectorIntradayFreshness(rec, live, sundayNow, false, true)).toBe('stale'); // manual forceRefresh
+  });
+
+  it('invalidates partial morning cache if reopened after market close or on a new trading day', () => {
+    const morning = Date.UTC(2026, 11, 25, 2, 15, 0);
+    const evening = Date.UTC(2026, 11, 25, 8, 0, 0);
+    const partialMorning = makeSectorIntradayRec('2026-12-25', '10:15', 1600.0, morning);
+    const afterCloseQuote = makeSectorQuote('2026-12-25', '2026-12-25 15:03:00', 1607.49);
+
+    expect(evaluateSectorIntradayFreshness(partialMorning, afterCloseQuote, evening, false)).toBe('stale');
+
+    // Lunch break caught up to 11:30 -> fresh!
+    const lunchCached = makeSectorIntradayRec('2026-12-25', '11:30', 1602.0, Date.UTC(2026, 11, 25, 3, 35, 0));
+    const lunchQuote = makeSectorQuote('2026-12-25', '2026-12-25 11:30:05', 1602.0);
+    expect(evaluateSectorIntradayFreshness(lunchCached, lunchQuote, Date.UTC(2026, 11, 25, 4, 15, 0), false)).toBe('fresh');
+
+    // Next trading day -> stale
+    const fullFriday = makeSectorIntradayRec('2026-12-25', '15:00', 1607.49, evening);
+    const mondayQuote = makeSectorQuote('2026-12-28', '2026-12-28 09:35:00', 1612.0);
+    expect(evaluateSectorIntradayFreshness(fullFriday, mondayQuote, Date.UTC(2026, 11, 28, 1, 35, 0), false)).toBe('stale');
+  });
+
+  it('enforces 25s live TTL during active trading hours and handles miss/offline gracefully', () => {
+    const t0 = Date.UTC(2026, 11, 28, 2, 0, 0);
+    const rec = makeSectorIntradayRec('2026-12-28', '10:00', 1610.0, t0);
+    const quote = makeSectorQuote('2026-12-28', '2026-12-28 10:00:10', 1610.0);
+
+    expect(evaluateSectorIntradayFreshness(rec, quote, t0 + 15_000, true)).toBe('fresh');
+    expect(evaluateSectorIntradayFreshness(rec, quote, t0 + 30_000, true)).toBe('stale');
+    expect(evaluateSectorIntradayFreshness(null, quote, t0, false)).toBe('miss');
+    expect(evaluateSectorIntradayFreshness(rec, undefined, t0 + 60_000, false)).toBe('fresh');
   });
 });
