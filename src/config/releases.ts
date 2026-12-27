@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.21',
+    date: '2026-12-27',
+    summary: '回测新增「组合联合回测」页签：支持多股共享现金池联合回测、N×N 相关性热力图与同跌共振率、跨股救命子弹预留审计及个股贡献拆解。',
+  },
+  {
     version: 'v1.20',
     date: '2026-12-27',
     summary: '新增「情景沙盘」推演器：基于真实持仓与共享现金池，支持预设与滑块推演未来阴跌/V反/深熊路径、全组合共振压测、摊薄均价与回本门槛。',

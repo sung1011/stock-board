@@ -1616,6 +1616,8 @@ export function App() {
             <BacktestModal
               analysis={analyses[backtestTarget.code]}
               bundle={bundles[backtestTarget.code]}
+              allAnalyses={orderedAnalyses}
+              allBundles={bundles}
               params={config.params}
               sharedCash={config.sharedCash}
               cashFloor={config.cashFloor}

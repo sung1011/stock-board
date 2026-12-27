@@ -7,6 +7,10 @@ import {
   type BacktestOptions,
   type BacktestTradeKind,
 } from '../engine/backtest';
+import {
+  runPortfolioBacktest,
+  type PortfolioBacktestStockInput,
+} from '../engine/portfolioBacktest';
 import { runRollingWindowAudit, type RollingWindowYears } from '../engine/rollingAudit';
 import { enrichDailyBars } from '../engine/s5ProR4';
 import { fetchExtendedDailyBars } from '../services/marketData';
@@ -16,11 +20,14 @@ import type {
   StockMarketBundle,
   StrategyParams,
 } from '../types/stock';
+import { PortfolioBacktestPanel } from './PortfolioBacktestPanel';
 import { RollingAuditPanel } from './RollingAuditPanel';
 
 interface BacktestModalProps {
   analysis: StockAnalysis;
   bundle: StockMarketBundle;
+  allAnalyses?: StockAnalysis[];
+  allBundles?: Record<string, StockMarketBundle>;
   params: StrategyParams;
   sharedCash: number;
   cashFloor: number;
@@ -288,6 +295,8 @@ function BacktestEquitySvg({ curve }: EquityChartProps) {
 export function BacktestModal({
   analysis,
   bundle,
+  allAnalyses,
+  allBundles,
   params,
   sharedCash,
   cashFloor,
@@ -297,16 +306,33 @@ export function BacktestModal({
   onRangeChange,
   onClose,
 }: BacktestModalProps) {
-  const [activeTab, setActiveTab] = useState<'single' | 'rolling'>('single');
+  const [activeTab, setActiveTab] = useState<'single' | 'rolling' | 'portfolio'>('single');
   const [rollingWindowYears, setRollingWindowYears] = useState<RollingWindowYears>(3);
   const [rollingStepDays, setRollingStepDays] = useState<number>(20);
   const [startDate, setStartDate] = useState<string>(initialStartDate);
   const [endDate, setEndDate] = useState<string | null>(initialEndDate);
   const [extendedBars, setExtendedBars] = useState<EnrichedBar[] | null>(null);
   const [backfillAttemptedEarliest, setBackfillAttemptedEarliest] = useState<string | null>(null);
+  const [portfolioExtendedMap, setPortfolioExtendedMap] = useState<Record<string, EnrichedBar[]>>({});
+  const [portfolioBackfillAttempted, setPortfolioBackfillAttempted] = useState<string | null>(null);
+  const [portfolioCashWan, setPortfolioCashWan] = useState<number>(() =>
+    Number((sharedCash / 10000).toFixed(1)),
+  );
+  const [portfolioFloorWan, setPortfolioFloorWan] = useState<number>(() =>
+    Number((cashFloor / 10000).toFixed(1)),
+  );
   const [tradeFilter, setTradeFilter] = useState<TradeFilter>('all');
 
-  const activeBars = extendedBars ?? analysis.dailyBars;
+  const portfolioAnalyses = useMemo(
+    () => (allAnalyses && allAnalyses.length > 0 ? allAnalyses : [analysis]),
+    [allAnalyses, analysis],
+  );
+  const portfolioBundles = useMemo(
+    () => (allBundles && Object.keys(allBundles).length > 0 ? allBundles : { [bundle.code]: bundle }),
+    [allBundles, bundle],
+  );
+
+  const activeBars = extendedBars ?? portfolioExtendedMap[analysis.position.code] ?? analysis.dailyBars;
   const earliestBarDate = activeBars[0]?.time ?? '';
   const latestBarDate = activeBars[activeBars.length - 1]?.time ?? analysis.orderPlan.lastDate;
 
@@ -322,10 +348,11 @@ export function BacktestModal({
   }, [backfillTargetDate]);
 
   const needsBackfill = useMemo(() => {
+    if (activeTab === 'portfolio') return false;
     const first = activeBars[0]?.time;
     if (!first || !neededEarliest) return false;
     return first > neededEarliest;
-  }, [activeBars, neededEarliest]);
+  }, [activeTab, activeBars, neededEarliest]);
 
   useEffect(() => {
     if (!needsBackfill || !neededEarliest || backfillAttemptedEarliest === neededEarliest) return;
@@ -368,7 +395,82 @@ export function BacktestModal({
     analysis.position.divsPerYear,
   ]);
 
-  const isBackfilling = needsBackfill && backfillAttemptedEarliest !== neededEarliest;
+  // Parallel multi-stock backfill when Portfolio Joint Backtest needs deeper history
+  const portfolioNeedsBackfill = useMemo(() => {
+    if (activeTab !== 'portfolio' || !neededEarliest) return false;
+    return portfolioAnalyses.some((a) => {
+      const curBars =
+        portfolioExtendedMap[a.position.code] ??
+        (a.position.code === analysis.position.code ? extendedBars : null) ??
+        a.dailyBars;
+      const first = curBars[0]?.time;
+      return Boolean(first && first > neededEarliest);
+    });
+  }, [activeTab, neededEarliest, portfolioAnalyses, portfolioExtendedMap, extendedBars, analysis.position.code]);
+
+  useEffect(() => {
+    if (!portfolioNeedsBackfill || !neededEarliest || portfolioBackfillAttempted === neededEarliest) {
+      return;
+    }
+    let cancelled = false;
+    const tasks = portfolioAnalyses.map(async (a) => {
+      const b = portfolioBundles[a.position.code];
+      if (!b) return null;
+      const curBars = portfolioExtendedMap[a.position.code] ?? a.dailyBars;
+      if (curBars[0]?.time && curBars[0].time <= neededEarliest) return null;
+      const mergedDaily = await fetchExtendedDailyBars(
+        b.symbol,
+        b.dailyBars,
+        startDate,
+        b.dividends,
+        backfillMaxRounds,
+      );
+      if (mergedDaily.length > b.dailyBars.length) {
+        const enriched = enrichDailyBars(
+          mergedDaily,
+          b.dividends,
+          b.quote,
+          b.valuations,
+          b.bondYields,
+          { code: b.code, divsPerYear: a.position.divsPerYear },
+        );
+        return { code: a.position.code, enriched };
+      }
+      return null;
+    });
+
+    void Promise.allSettled(tasks).then((settled) => {
+      if (cancelled) return;
+      const updates: Record<string, EnrichedBar[]> = {};
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && s.value) {
+          updates[s.value.code] = s.value.enriched;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setPortfolioExtendedMap((prev) => ({ ...prev, ...updates }));
+      }
+      setPortfolioBackfillAttempted(neededEarliest);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    portfolioNeedsBackfill,
+    neededEarliest,
+    portfolioBackfillAttempted,
+    portfolioAnalyses,
+    portfolioBundles,
+    portfolioExtendedMap,
+    startDate,
+    backfillMaxRounds,
+  ]);
+
+  const isSingleBackfilling = needsBackfill && backfillAttemptedEarliest !== neededEarliest;
+  const isPortfolioBackfilling =
+    portfolioNeedsBackfill && portfolioBackfillAttempted !== neededEarliest;
+  const isBackfilling = activeTab === 'portfolio' ? isPortfolioBackfilling : isSingleBackfilling;
 
   const defaultOpts = useMemo(
     () =>
@@ -435,6 +537,42 @@ export function BacktestModal({
     });
   }, [activeTab, activeBars, effectiveOptions, params, rollingWindowYears, rollingStepDays]);
 
+  const portfolioResult = useMemo(() => {
+    if (activeTab !== 'portfolio') return null;
+    const stockInputs: PortfolioBacktestStockInput[] = portfolioAnalyses.map((a) => ({
+      position: a.position,
+      bars:
+        portfolioExtendedMap[a.position.code] ??
+        (a.position.code === analysis.position.code && extendedBars ? extendedBars : a.dailyBars),
+    }));
+    return runPortfolioBacktest(
+      stockInputs,
+      {
+        entryDate: startDate,
+        endDate,
+        entryPriceMode,
+        initCash: Math.max(0, Math.round(portfolioCashWan * 10000)),
+        cashFloor: Math.max(0, Math.round(portfolioFloorWan * 10000)),
+        enableR4,
+        enableMmfYield: true,
+      },
+      params,
+    );
+  }, [
+    activeTab,
+    portfolioAnalyses,
+    portfolioExtendedMap,
+    analysis.position.code,
+    extendedBars,
+    startDate,
+    endDate,
+    entryPriceMode,
+    portfolioCashWan,
+    portfolioFloorWan,
+    enableR4,
+    params,
+  ]);
+
   const filteredTrades = useMemo(() => {
     if (!result) return [];
     switch (tradeFilter) {
@@ -497,6 +635,22 @@ export function BacktestModal({
     setActiveTab('single');
   };
 
+  const handlePortfolioQuickRange = (years: 1 | 3 | 5 | 'all') => {
+    let nextStart = '2016-01-01';
+    if (years !== 'all' && /^\d{4}-\d{2}-\d{2}$/.test(latestBarDate)) {
+      const [y, m, d] = latestBarDate.split('-').map(Number);
+      const targetY = y - years;
+      const maxDay = new Date(Date.UTC(targetY, m, 0)).getUTCDate();
+      nextStart = `${String(targetY).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(Math.min(d, maxDay)).padStart(2, '0')}`;
+    }
+    setStartDate(nextStart);
+    setEndDate(null);
+    onRangeChange(nextStart, null);
+  };
+
+  const displayTradingDays =
+    activeTab === 'portfolio' ? portfolioResult?.tradingDays : result?.tradingDays;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -505,17 +659,23 @@ export function BacktestModal({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="回测买点与全历史滚动体检"
+        aria-label="回测买点、全历史滚动体检与组合联合回测"
       >
         {/* Header with Mode Switcher & Inline Editable Start / End Dates */}
         <div className="panel-header">
           <div className="bt-header-main">
             <h2 className="panel-title">
               <History size={15} />
-              回测 · {analysis.position.name}
-              <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>
-                {analysis.position.code}
-              </span>
+              {activeTab === 'portfolio' ? (
+                <>回测 · 组合联合 ({portfolioAnalyses.length}股)</>
+              ) : (
+                <>
+                  回测 · {analysis.position.name}
+                  <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>
+                    {analysis.position.code}
+                  </span>
+                </>
+              )}
             </h2>
 
             <div className="segmented" role="tablist" aria-label="回测模式切换">
@@ -539,9 +699,19 @@ export function BacktestModal({
               >
                 全历史滚动体检
               </button>
+              <button
+                id="tab-bt-portfolio"
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'portfolio'}
+                className={`seg-btn ${activeTab === 'portfolio' ? 'active' : ''}`}
+                onClick={() => setActiveTab('portfolio')}
+              >
+                组合联合回测
+              </button>
             </div>
 
-            {activeTab === 'single' && (
+            {(activeTab === 'single' || activeTab === 'portfolio') && (
               <div className="bt-date-range-bar" aria-label="回测起止日期">
                 <input
                   id="inp-bt-start"
@@ -574,9 +744,9 @@ export function BacktestModal({
                 >
                   至今
                 </button>
-                {result && (
+                {displayTradingDays !== undefined && (
                   <span id="bt-trading-days" className="bt-days-text mono">
-                    （{result.tradingDays} 交易日）
+                    （{displayTradingDays} 交易日）
                   </span>
                 )}
               </div>
@@ -585,7 +755,11 @@ export function BacktestModal({
             {isBackfilling && (
               <span className="badge badge-sell-soft" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <RefreshCw size={11} className="spin" />
-                {activeTab === 'rolling' ? '正在补拉近10年历史日线...' : '正在补拉更早历史日线...'}
+                {activeTab === 'rolling'
+                  ? '正在补拉近10年历史日线...'
+                  : activeTab === 'portfolio'
+                    ? '正在补拉全组合历史日线...'
+                    : '正在补拉更早历史日线...'}
               </span>
             )}
           </div>
@@ -596,78 +770,96 @@ export function BacktestModal({
 
         <div className="modal-body bt-modal-body">
           {/* Editable Simulation Parameters Bar (Shared by Single Range & Rolling Audit) */}
-          <div className="bt-params-bar">
-            <label className="bt-param-field">
-              <span>初始底仓(股)</span>
-              <input
-                id="inp-bt-base"
-                type="number"
-                className="input"
-                step={100}
-                min={0}
-                value={effectiveOptions.initBaseShares}
-                onChange={(e) => setOverrideBaseShares(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
+          {activeTab !== 'portfolio' && (
+            <div className="bt-params-bar">
+              <label className="bt-param-field">
+                <span>初始底仓(股)</span>
+                <input
+                  id="inp-bt-base"
+                  type="number"
+                  className="input"
+                  step={100}
+                  min={0}
+                  value={effectiveOptions.initBaseShares}
+                  onChange={(e) => setOverrideBaseShares(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
 
-            <label className="bt-param-field">
-              <span>单格(股)</span>
-              <input
-                id="inp-bt-unit"
-                type="number"
-                className="input"
-                step={100}
-                min={100}
-                value={effectiveOptions.unitShares}
-                onChange={(e) => setOverrideUnitShares(Math.max(100, Number(e.target.value) || 100))}
-              />
-            </label>
+              <label className="bt-param-field">
+                <span>单格(股)</span>
+                <input
+                  id="inp-bt-unit"
+                  type="number"
+                  className="input"
+                  step={100}
+                  min={100}
+                  value={effectiveOptions.unitShares}
+                  onChange={(e) => setOverrideUnitShares(Math.max(100, Number(e.target.value) || 100))}
+                />
+              </label>
 
-            <label className="bt-param-field">
-              <span>初始现金池(万)</span>
-              <input
-                id="inp-bt-cash"
-                type="number"
-                className="input"
-                step={1}
-                min={0}
-                value={Number((effectiveOptions.initCash / 10000).toFixed(1))}
-                onChange={(e) => setOverrideCashWan(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
+              <label className="bt-param-field">
+                <span>初始现金池(万)</span>
+                <input
+                  id="inp-bt-cash"
+                  type="number"
+                  className="input"
+                  step={1}
+                  min={0}
+                  value={Number((effectiveOptions.initCash / 10000).toFixed(1))}
+                  onChange={(e) => setOverrideCashWan(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
 
-            <div className="bt-param-field">
-              <span>建仓价格</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={`seg-btn ${entryPriceMode === 'close' ? 'active' : ''}`}
-                  onClick={() => setEntryPriceMode('close')}
-                >
-                  收盘价
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${entryPriceMode === 'open' ? 'active' : ''}`}
-                  onClick={() => setEntryPriceMode('open')}
-                >
-                  开盘价
-                </button>
+              <div className="bt-param-field">
+                <span>建仓价格</span>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={`seg-btn ${entryPriceMode === 'close' ? 'active' : ''}`}
+                    onClick={() => setEntryPriceMode('close')}
+                  >
+                    收盘价
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${entryPriceMode === 'open' ? 'active' : ''}`}
+                    onClick={() => setEntryPriceMode('open')}
+                  >
+                    开盘价
+                  </button>
+                </div>
               </div>
+
+              <label className="bt-r4-toggle">
+                <input
+                  id="chk-bt-r4"
+                  type="checkbox"
+                  checked={enableR4}
+                  onChange={(e) => setEnableR4(e.target.checked)}
+                />
+                <span>R4-Reserve 股息率调底仓</span>
+              </label>
             </div>
+          )}
 
-            <label className="bt-r4-toggle">
-              <input
-                id="chk-bt-r4"
-                type="checkbox"
-                checked={enableR4}
-                onChange={(e) => setEnableR4(e.target.checked)}
-              />
-              <span>R4-Reserve 股息率调底仓</span>
-            </label>
-          </div>
-
-          {activeTab === 'rolling' ? (
+          {activeTab === 'portfolio' ? (
+            <PortfolioBacktestPanel
+              result={portfolioResult}
+              positions={portfolioAnalyses.map((a) => a.position)}
+              cashWan={portfolioCashWan}
+              floorWan={portfolioFloorWan}
+              entryPriceMode={entryPriceMode}
+              enableR4={enableR4}
+              isBackfilling={isPortfolioBackfilling}
+              latestDate={latestBarDate}
+              onCashWanChange={setPortfolioCashWan}
+              onFloorWanChange={setPortfolioFloorWan}
+              onEntryPriceModeChange={setEntryPriceMode}
+              onEnableR4Change={setEnableR4}
+              onQuickRangeSelect={handlePortfolioQuickRange}
+            />
+          ) : activeTab === 'rolling' ? (
             <RollingAuditPanel
               audit={rollingAudit}
               windowYears={rollingWindowYears}
