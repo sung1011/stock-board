@@ -5,6 +5,7 @@ import {
   BellRing,
   BookOpen,
   FileText,
+  History,
   LayoutGrid,
   LineChart,
   Moon,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_PORTFOLIO, MAX_HOLDINGS, MIN_HOLDINGS } from './config/defaults';
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
+import { computeDefaultOneYearStartDate } from './engine/backtest';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
 import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s5ProR4';
 import { playAlertSound, sendBrowserNotification } from './services/alerts';
@@ -43,14 +45,17 @@ import {
   clearPwaCacheStorage,
   loadAlertRecords,
   loadAlertSettings,
+  loadBacktestRange,
   loadPortfolioConfig,
   loadSeenReleaseVersion,
   loadThemePreference,
   saveAlertRecords,
   saveAlertSettings,
+  saveBacktestRange,
   savePortfolioConfig,
   saveSeenReleaseVersion,
   saveThemePreference,
+  type PersistedBacktestRange,
 } from './services/storage';
 import { BacktestModal } from './components/BacktestModal';
 import { HoldingsRail } from './components/HoldingsRail';
@@ -126,7 +131,14 @@ export function App() {
   const [showSpecModal, setShowSpecModal] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showAlertModal, setShowAlertModal] = useState(false);
-  const [backtestTarget, setBacktestTarget] = useState<{ code: string; entryDate: string } | null>(null);
+  const [savedBacktestRange, setSavedBacktestRange] = useState<PersistedBacktestRange | null>(() =>
+    loadBacktestRange(),
+  );
+  const [backtestTarget, setBacktestTarget] = useState<{
+    code: string;
+    startDate: string;
+    endDate: string | null;
+  } | null>(null);
   const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [focusDate, setFocusDate] = useState<string | null>(null);
@@ -547,6 +559,7 @@ export function App() {
     setSeenReleaseBeforeOpen(null);
     setFocusDate(null);
     setBacktestTarget(null);
+    setSavedBacktestRange(null);
     setIntradayMap({});
     setBundles({});
     setCacheBootSummary(null);
@@ -615,6 +628,50 @@ export function App() {
   const morningReportText = useMemo(
     () => buildMorningTextReport(orderedAnalyses, config.sharedCash, config.cashFloor, portfolioReserve),
     [orderedAnalyses, config.sharedCash, config.cashFloor, portfolioReserve],
+  );
+
+  const handleBacktestRangeChange = useCallback((startDate: string, endDate: string | null) => {
+    const next: PersistedBacktestRange = { startDate, endDate };
+    setSavedBacktestRange(next);
+    saveBacktestRange(next);
+  }, []);
+
+  const handleOpenBacktest = useCallback(
+    (targetCode?: string, explicitStartDate?: string) => {
+      const code = targetCode ?? selectedAnalysis?.position.code ?? activeSelectedCode;
+      const targetAnalysis = analyses[code];
+      const targetBundle = bundles[code];
+      if (!targetAnalysis || !targetBundle || targetAnalysis.dailyBars.length < 2) {
+        notify('当前标的日线数据尚未就绪，请稍候');
+        return;
+      }
+      const latestDate =
+        targetAnalysis.dailyBars[targetAnalysis.dailyBars.length - 1]?.time ??
+        targetAnalysis.orderPlan.lastDate;
+
+      let startDate: string;
+      let endDate: string | null;
+
+      if (explicitStartDate) {
+        startDate = explicitStartDate;
+        endDate =
+          savedBacktestRange?.endDate && savedBacktestRange.endDate > explicitStartDate
+            ? savedBacktestRange.endDate
+            : null;
+      } else if (savedBacktestRange) {
+        startDate = savedBacktestRange.startDate;
+        endDate = savedBacktestRange.endDate;
+      } else {
+        startDate = computeDefaultOneYearStartDate(latestDate);
+        endDate = null;
+      }
+
+      const nextRange: PersistedBacktestRange = { startDate, endDate };
+      setSavedBacktestRange(nextRange);
+      saveBacktestRange(nextRange);
+      setBacktestTarget({ code, startDate, endDate });
+    },
+    [selectedAnalysis, activeSelectedCode, analyses, bundles, savedBacktestRange, notify],
   );
 
   const handleUpdatePosition = useCallback((code: string, patch: Partial<StockPosition>) => {
@@ -842,6 +899,18 @@ export function App() {
             >
               <FileText size={14} />
               08:40 挂单
+            </button>
+
+            <button
+              id="btn-open-backtest"
+              type="button"
+              className="btn"
+              disabled={!selectedAnalysis}
+              onClick={() => handleOpenBacktest()}
+              title="打开 S5-Pro × R4-Reserve 区间回测（首次默认近 1 年至今日）"
+            >
+              <History size={14} />
+              回测
             </button>
 
             <button
@@ -1195,7 +1264,7 @@ export function App() {
                   focusDate={focusDate}
                   onClearFocusDate={() => setFocusDate(null)}
                   onBacktestEntryDate={(entryDate) =>
-                    setBacktestTarget({ code: selectedAnalysis.position.code, entryDate })
+                    handleOpenBacktest(selectedAnalysis.position.code, entryDate)
                   }
                 />
               )}
@@ -1373,7 +1442,9 @@ export function App() {
           sharedCash={config.sharedCash}
           cashFloor={config.cashFloor}
           stockCount={config.stocks.length}
-          entryDate={backtestTarget.entryDate}
+          initialStartDate={backtestTarget.startDate}
+          initialEndDate={backtestTarget.endDate}
+          onRangeChange={handleBacktestRangeChange}
           onClose={() => setBacktestTarget(null)}
         />
       )}

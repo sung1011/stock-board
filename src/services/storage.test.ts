@@ -5,11 +5,13 @@ import {
   clearAllLocalStorage,
   loadAlertRecords,
   loadAlertSettings,
+  loadBacktestRange,
   loadPortfolioConfig,
   loadSeenReleaseVersion,
   loadThemePreference,
   saveAlertRecords,
   saveAlertSettings,
+  saveBacktestRange,
   savePortfolioConfig,
   saveSeenReleaseVersion,
   saveThemePreference,
@@ -40,7 +42,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('storage clearAllLocalStorage', () => {
-  it('removes all persisted keys and restores default portfolio, theme, alerts, and release state', () => {
+  it('removes all persisted keys and restores default portfolio, theme, alerts, release, and backtest range state', () => {
     const localStorageMock = createMemoryStorage();
     vi.stubGlobal('window', { localStorage: localStorageMock });
 
@@ -68,6 +70,7 @@ describe('storage clearAllLocalStorage', () => {
         },
       ]);
       saveSeenReleaseVersion('v1.12');
+      saveBacktestRange({ startDate: '2025-07-24', endDate: '2026-06-30' });
 
       expect(localStorageMock.getItem(STORAGE_KEY)).not.toBeNull();
       expect(loadPortfolioConfig().sharedCash).toBe(123456);
@@ -76,6 +79,10 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadAlertSettings().enabled).toBe(false);
       expect(loadAlertRecords()).toHaveLength(1);
       expect(loadSeenReleaseVersion()).toBe('v1.12');
+      expect(loadBacktestRange()).toEqual({ startDate: '2025-07-24', endDate: '2026-06-30' });
+
+      saveBacktestRange({ startDate: '2025-12-25', endDate: null });
+      expect(loadBacktestRange()).toEqual({ startDate: '2025-12-25', endDate: null });
 
       clearAllLocalStorage();
 
@@ -85,6 +92,7 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadAlertSettings()).toEqual(DEFAULT_ALERT_SETTINGS);
       expect(loadAlertRecords()).toEqual([]);
       expect(loadSeenReleaseVersion()).toBeNull();
+      expect(loadBacktestRange()).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

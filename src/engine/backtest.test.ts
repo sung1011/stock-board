@@ -3,6 +3,8 @@ import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
 import type { DailyBar, DividendRecord } from '../types/stock';
 import {
   buildDefaultBacktestOptions,
+  computeDefaultOneYearStartDate,
+  findEndBarIndex,
   findEntryBarIndex,
   runBacktestFromDate,
 } from './backtest';
@@ -199,5 +201,104 @@ describe('Point-in-time S5-Pro × R4 Backtest Engine', () => {
     expect(opts.unitShares).toBe(500);
     expect(opts.initCash).toBeGreaterThanOrEqual(180000);
     expect(opts.enableR4).toBe(true);
+    expect(opts.endDate).toBeNull();
+  });
+
+  it('computes leap-year-safe 1-year lookback start date and maps endDate accurately', () => {
+    expect(computeDefaultOneYearStartDate('2026-12-25')).toBe('2025-12-25');
+    expect(computeDefaultOneYearStartDate('2024-02-29')).toBe('2023-02-28');
+
+    const barsRaw = makeSyntheticSeries([50, 51, 52, 53, 54]);
+    const enriched = enrichDailyBars(barsRaw, []);
+    // null / undefined defaults to latest available trading bar
+    expect(findEndBarIndex(enriched, null)).toBe(4);
+    expect(findEndBarIndex(enriched, undefined)).toBe(4);
+    // exact match
+    expect(findEndBarIndex(enriched, enriched[2].time)).toBe(2);
+    // beyond latest clamps to last bar
+    expect(findEndBarIndex(enriched, '2099-01-01')).toBe(4);
+  });
+
+  it('stops simulation at custom endDate and rejects ranges where endDate <= entryDate', () => {
+    const closes = [
+      ...Array.from({ length: 66 }, () => 50),
+      49.2,
+      47.6, // bar 67: triggers B1
+      48.0, // bar 68
+      50.2, // bar 69: triggers shallow take-profit sell
+      50.0, // bar 70
+      50.5, // bar 71: dividend day
+      51.0, // bar 72: latest
+    ];
+    const barsRaw = makeSyntheticSeries(closes, 71, 2.0);
+    const divs: DividendRecord[] = [
+      { exDate: barsRaw[10].time, cashPerShare: 2.5 },
+      { exDate: barsRaw[71].time, cashPerShare: 2.0 },
+    ];
+    const enriched = enrichDailyBars(barsRaw, divs);
+    const entryDate = enriched[65].time;
+
+    // Truncate at bar 68 (after B1 buy, before bar 69 sell and bar 71 dividend)
+    const truncated = runBacktestFromDate(
+      enriched,
+      {
+        entryDate,
+        endDate: enriched[68].time,
+        entryPriceMode: 'close',
+        initBaseShares: 2000,
+        unitShares: 500,
+        initCash: 200000,
+        cashFloor: 100000,
+        enableR4: false,
+        enableMmfYield: true,
+      },
+      DEFAULT_STRATEGY_PARAMS,
+    );
+
+    expect(truncated).not.toBeNull();
+    expect(truncated!.entryDate).toBe(entryDate);
+    expect(truncated!.endDate).toBe(enriched[68].time);
+    expect(truncated!.tradingDays).toBe(3); // 68 - 65
+    expect(truncated!.equityCurve.length).toBe(4); // bars 65..68 inclusive
+    expect(truncated!.buyCount).toBe(1);
+    expect(truncated!.shallowSellCount).toBe(0);
+    expect(truncated!.dividendCount).toBe(0);
+    expect(truncated!.finalTShares).toBe(500);
+    expect(truncated!.trades.map((t) => t.kind)).toEqual(['INIT_BASE', 'B_S5']);
+
+    // Invalid range: endDate equal to or earlier than entryDate returns null
+    const equalRange = runBacktestFromDate(
+      enriched,
+      {
+        entryDate,
+        endDate: entryDate,
+        entryPriceMode: 'close',
+        initBaseShares: 2000,
+        unitShares: 500,
+        initCash: 200000,
+        cashFloor: 100000,
+        enableR4: false,
+        enableMmfYield: true,
+      },
+      DEFAULT_STRATEGY_PARAMS,
+    );
+    expect(equalRange).toBeNull();
+
+    const reversedRange = runBacktestFromDate(
+      enriched,
+      {
+        entryDate,
+        endDate: enriched[60].time,
+        entryPriceMode: 'close',
+        initBaseShares: 2000,
+        unitShares: 500,
+        initCash: 200000,
+        cashFloor: 100000,
+        enableR4: false,
+        enableMmfYield: true,
+      },
+      DEFAULT_STRATEGY_PARAMS,
+    );
+    expect(reversedRange).toBeNull();
   });
 });

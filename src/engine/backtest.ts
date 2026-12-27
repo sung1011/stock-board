@@ -41,6 +41,8 @@ export interface BacktestEquityPoint {
 
 export interface BacktestOptions {
   entryDate: string; // YYYY-MM-DD
+  /** YYYY-MM-DD end date, or null/undefined for latest available trading day ("至今") */
+  endDate?: string | null;
   entryPriceMode: 'close' | 'open';
   initBaseShares: number;
   unitShares: number;
@@ -119,6 +121,25 @@ function parseDateMs(dateStr: string): number {
 }
 
 /**
+ * Computes default 1-year lookback start date (YYYY-MM-DD) relative to the latest trading date.
+ */
+export function computeDefaultOneYearStartDate(latestDate: string): string {
+  const m = latestDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) {
+    const dt = new Date();
+    dt.setUTCFullYear(dt.getUTCFullYear() - 1);
+    return dt.toISOString().slice(0, 10);
+  }
+  const y = Number(m[1]) - 1;
+  const mon = Number(m[2]);
+  const day = Number(m[3]);
+  // Clamp Feb 29 on leap years to Feb 28 in non-leap prior year
+  const maxDay = new Date(Date.UTC(y, mon, 0)).getUTCDate();
+  const safeDay = Math.min(day, maxDay);
+  return `${String(y).padStart(4, '0')}-${String(mon).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
+/**
  * Computes sensible default backtest options from the user's current position and portfolio setup.
  */
 export function buildDefaultBacktestOptions(
@@ -128,6 +149,7 @@ export function buildDefaultBacktestOptions(
   sharedCash: number,
   cashFloor: number,
   stockCount: number,
+  endDate: string | null = null,
 ): BacktestOptions {
   const entryBar = findEntryBar(bars, entryDate);
   const px = entryBar ? entryBar.rawClose : 50;
@@ -147,6 +169,7 @@ export function buildDefaultBacktestOptions(
 
   return {
     entryDate: entryBar?.time ?? entryDate,
+    endDate,
     entryPriceMode: 'close',
     initBaseShares,
     unitShares,
@@ -169,15 +192,25 @@ export function findEntryBarIndex(bars: EnrichedBar[], entryDate: string): numbe
   return 0;
 }
 
+export function findEndBarIndex(bars: EnrichedBar[], endDate?: string | null): number {
+  if (bars.length === 0) return -1;
+  if (!endDate) return bars.length - 1;
+  const exact = bars.findIndex((b) => b.time === endDate);
+  if (exact >= 0) return exact;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    if (bars[i].time <= endDate) return i;
+  }
+  return 0;
+}
+
 export function findEntryBar(bars: EnrichedBar[], entryDate: string): EnrichedBar | null {
   const idx = findEntryBarIndex(bars, entryDate);
   return idx >= 0 ? bars[idx] : null;
 }
 
 /**
- * Runs a full S5-Pro × R4 point-in-time backtest starting from a clicked historical bar
- * through the latest trading day, recording every trade, dividend, equity curve point,
- * and Buy & Hold benchmark comparison.
+ * Runs a full S5-Pro × R4-Reserve point-in-time backtest between `entryDate` and `endDate` (default: latest bar),
+ * recording every trade, dividend, equity curve point, and Buy & Hold benchmark comparison.
  */
 export function runBacktestFromDate(
   bars: EnrichedBar[],
@@ -186,10 +219,12 @@ export function runBacktestFromDate(
 ): BacktestResult | null {
   if (bars.length < 2) return null;
   const startIdx = findEntryBarIndex(bars, options.entryDate);
-  if (startIdx < 0 || startIdx >= bars.length) return null;
+  const endIdx = findEndBarIndex(bars, options.endDate);
+  if (startIdx < 0 || endIdx < 0 || startIdx >= bars.length || endIdx >= bars.length) return null;
+  if (endIdx <= startIdx) return null;
 
   const entryBar = bars[startIdx];
-  const lastBar = bars[bars.length - 1];
+  const lastBar = bars[endIdx];
   const entryRawPrice =
     options.entryPriceMode === 'open' && entryBar.rawOpen > 0
       ? entryBar.rawOpen
@@ -283,7 +318,7 @@ export function runBacktestFromDate(
     eventKind: 'INIT_BASE',
   });
 
-  for (let i = startIdx + 1; i < bars.length; i++) {
+  for (let i = startIdx + 1; i <= endIdx; i++) {
     const row = bars[i];
     const prev = bars[i - 1];
     const o = row.rawOpen;
@@ -632,7 +667,7 @@ export function runBacktestFromDate(
   const bhNetProfit = bhFinalEquity - initialCapital;
   const bhReturnPct = (bhNetProfit / initialCapital) * 100;
 
-  const tradingDays = Math.max(1, bars.length - 1 - startIdx);
+  const tradingDays = Math.max(1, endIdx - startIdx);
   const calendarDays = Math.max(
     1,
     Math.round((parseDateMs(lastBar.time) - parseDateMs(entryBar.time)) / 86_400_000),

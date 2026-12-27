@@ -143,6 +143,41 @@ export function saveAlertRecords(records: AlertRecord[]): void {
 }
 
 const SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
+const BACKTEST_RANGE_KEY = 's5_pro_r4_backtest_range_v1';
+
+export interface PersistedBacktestRange {
+  startDate: string; // YYYY-MM-DD
+  /** YYYY-MM-DD for fixed end date, or null meaning "至今" (latest trading day) */
+  endDate: string | null;
+}
+
+export function loadBacktestRange(): PersistedBacktestRange | null {
+  try {
+    const raw = window.localStorage.getItem(BACKTEST_RANGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedBacktestRange>;
+    if (typeof parsed.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.startDate)) {
+      return null;
+    }
+    const endDate =
+      parsed.endDate === null || parsed.endDate === undefined
+        ? null
+        : typeof parsed.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.endDate)
+          ? parsed.endDate
+          : null;
+    return { startDate: parsed.startDate, endDate };
+  } catch {
+    return null;
+  }
+}
+
+export function saveBacktestRange(range: PersistedBacktestRange): void {
+  try {
+    window.localStorage.setItem(BACKTEST_RANGE_KEY, JSON.stringify(range));
+  } catch {
+    // ignore
+  }
+}
 
 export function loadSeenReleaseVersion(): string | null {
   try {
@@ -168,6 +203,7 @@ export function clearAllLocalStorage(): void {
     window.localStorage.removeItem(ALERT_SETTINGS_KEY);
     window.localStorage.removeItem(ALERT_RECORDS_KEY);
     window.localStorage.removeItem(SEEN_RELEASE_KEY);
+    window.localStorage.removeItem(BACKTEST_RANGE_KEY);
   } catch {
     // ignore
   }

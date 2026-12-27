@@ -23,7 +23,9 @@ interface BacktestModalProps {
   sharedCash: number;
   cashFloor: number;
   stockCount: number;
-  entryDate: string;
+  initialStartDate: string;
+  initialEndDate: string | null;
+  onRangeChange: (startDate: string, endDate: string | null) => void;
   onClose: () => void;
 }
 
@@ -288,26 +290,37 @@ export function BacktestModal({
   sharedCash,
   cashFloor,
   stockCount,
-  entryDate,
+  initialStartDate,
+  initialEndDate,
+  onRangeChange,
   onClose,
 }: BacktestModalProps) {
+  const [startDate, setStartDate] = useState<string>(initialStartDate);
+  const [endDate, setEndDate] = useState<string | null>(initialEndDate);
   const [extendedBars, setExtendedBars] = useState<EnrichedBar[] | null>(null);
-  const [backfillState, setBackfillState] = useState<'idle' | 'loading' | 'done'>('idle');
+  const [backfillAttemptedEarliest, setBackfillAttemptedEarliest] = useState<string | null>(null);
   const [tradeFilter, setTradeFilter] = useState<TradeFilter>('all');
 
+  const activeBars = extendedBars ?? analysis.dailyBars;
+  const latestBarDate = activeBars[activeBars.length - 1]?.time ?? analysis.orderPlan.lastDate;
+
+  const neededEarliest = useMemo(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return '';
+    // Need ~110 calendar days before startDate so MA60 is warmed up
+    const [y, m, d] = startDate.split('-').map(Number);
+    return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 110)).toISOString().slice(0, 10);
+  }, [startDate]);
+
   const needsBackfill = useMemo(() => {
-    const first = bundle.dailyBars[0]?.time;
-    if (!first) return false;
-    // Need ~110 calendar days before entryDate so MA60 is warmed up
-    const [y, m, d] = entryDate.split('-').map(Number);
-    const needed = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 110)).toISOString().slice(0, 10);
-    return first > needed;
-  }, [bundle.dailyBars, entryDate]);
+    const first = activeBars[0]?.time;
+    if (!first || !neededEarliest) return false;
+    return first > neededEarliest;
+  }, [activeBars, neededEarliest]);
 
   useEffect(() => {
-    if (!needsBackfill) return;
+    if (!needsBackfill || !neededEarliest || backfillAttemptedEarliest === neededEarliest) return;
     let cancelled = false;
-    fetchExtendedDailyBars(bundle.symbol, bundle.dailyBars, entryDate, bundle.dividends)
+    fetchExtendedDailyBars(bundle.symbol, bundle.dailyBars, startDate, bundle.dividends)
       .then((mergedDaily) => {
         if (cancelled) return;
         if (mergedDaily.length > bundle.dailyBars.length) {
@@ -321,30 +334,37 @@ export function BacktestModal({
           );
           setExtendedBars(enriched);
         }
-        setBackfillState('done');
+        setBackfillAttemptedEarliest(neededEarliest);
       })
       .catch(() => {
-        if (!cancelled) setBackfillState('done');
+        if (!cancelled) setBackfillAttemptedEarliest(neededEarliest);
       });
     return () => {
       cancelled = true;
     };
-  }, [needsBackfill, bundle, entryDate, analysis.position.divsPerYear]);
+  }, [
+    needsBackfill,
+    neededEarliest,
+    backfillAttemptedEarliest,
+    bundle,
+    startDate,
+    analysis.position.divsPerYear,
+  ]);
 
-  const activeBars = extendedBars ?? analysis.dailyBars;
-  const isBackfilling = needsBackfill && backfillState !== 'done';
+  const isBackfilling = needsBackfill && backfillAttemptedEarliest !== neededEarliest;
 
   const defaultOpts = useMemo(
     () =>
       buildDefaultBacktestOptions(
         activeBars,
-        entryDate,
+        startDate,
         analysis.position,
         sharedCash,
         cashFloor,
         stockCount,
+        endDate,
       ),
-    [activeBars, entryDate, analysis.position, sharedCash, cashFloor, stockCount],
+    [activeBars, startDate, endDate, analysis.position, sharedCash, cashFloor, stockCount],
   );
 
   // User overrides on top of defaults (null = follow default)
@@ -359,7 +379,8 @@ export function BacktestModal({
       overrideCashWan !== null ? Math.max(0, Math.round(overrideCashWan * 10000)) : defaultOpts.initCash;
     const floorRatio = sharedCash > 0 ? Math.min(0.85, Math.max(0.25, cashFloor / sharedCash)) : 0.5;
     return {
-      entryDate: defaultOpts.entryDate,
+      entryDate: startDate,
+      endDate,
       entryPriceMode,
       initBaseShares: overrideBaseShares ?? defaultOpts.initBaseShares,
       unitShares: overrideUnitShares ?? defaultOpts.unitShares,
@@ -369,6 +390,8 @@ export function BacktestModal({
       enableMmfYield: true,
     };
   }, [
+    startDate,
+    endDate,
     defaultOpts,
     entryPriceMode,
     overrideBaseShares,
@@ -415,6 +438,25 @@ export function BacktestModal({
     : 0;
   const totalR4Count = result ? result.r4BuyCount + result.r4SellCount : 0;
 
+  const handleStartDateChange = (val: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+    setStartDate(val);
+    const nextEnd = endDate && endDate <= val ? null : endDate;
+    if (nextEnd !== endDate) setEndDate(nextEnd);
+    onRangeChange(val, nextEnd);
+  };
+
+  const handleEndDateChange = (val: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+    setEndDate(val);
+    onRangeChange(startDate, val);
+  };
+
+  const handleSelectEndLatest = () => {
+    setEndDate(null);
+    onRangeChange(startDate, null);
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -425,9 +467,9 @@ export function BacktestModal({
         aria-modal="true"
         aria-label="回测买点结果"
       >
-        {/* Header */}
+        {/* Header with Inline Editable Start / End Dates & 至今 Toggle */}
         <div className="panel-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="bt-header-main">
             <h2 className="panel-title">
               <History size={15} />
               回测买点 · {analysis.position.name}
@@ -435,11 +477,46 @@ export function BacktestModal({
                 {analysis.position.code}
               </span>
             </h2>
-            {result && (
-              <span className="badge badge-neutral mono">
-                {result.entryDate} → {result.endDate}（{result.tradingDays} 交易日）
+
+            <div className="bt-date-range-bar" aria-label="回测起止日期">
+              <input
+                id="inp-bt-start"
+                type="date"
+                className="bt-date-input mono"
+                aria-label="回测起点日期"
+                value={startDate}
+                max={endDate ?? latestBarDate}
+                onChange={(e) => handleStartDateChange(e.target.value)}
+              />
+              <span className="bt-date-arrow" aria-hidden="true">
+                →
               </span>
-            )}
+              <input
+                id="inp-bt-end"
+                type="date"
+                className={`bt-date-input mono ${endDate === null ? 'is-latest' : ''}`}
+                aria-label="回测终点日期"
+                value={endDate ?? latestBarDate}
+                min={startDate}
+                max={latestBarDate}
+                onChange={(e) => handleEndDateChange(e.target.value)}
+              />
+              <button
+                id="btn-bt-end-latest"
+                type="button"
+                className={`bt-latest-chip ${endDate === null ? 'active' : ''}`}
+                onClick={handleSelectEndLatest}
+                title="终点始终跟随最新交易日"
+              >
+                至今
+              </button>
+              {result && (
+                <span id="bt-trading-days" className="bt-days-text mono">
+                  （{result.tradingDays} 交易日）
+                </span>
+              )}
+            </div>
+
             {isBackfilling && (
               <span className="badge badge-sell-soft" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <RefreshCw size={11} className="spin" />
@@ -521,13 +598,15 @@ export function BacktestModal({
                 checked={enableR4}
                 onChange={(e) => setEnableR4(e.target.checked)}
               />
-              <span>R4 股息率调底仓</span>
+              <span>R4-Reserve 股息率调底仓</span>
             </label>
           </div>
 
           {!result ? (
             <div className="diag-box" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-              当前区间数据不足，无法生成回测结果。
+              {endDate !== null && endDate <= startDate
+                ? '所选终点日期需晚于起点日期（至少包含 2 个交易日），请调整日期或点击「至今」。'
+                : '当前区间数据不足（至少需 2 个交易日），无法生成回测结果。'}
             </div>
           ) : (
             <>
@@ -573,8 +652,8 @@ export function BacktestModal({
                       : '区间较短'}
                   </div>
                   <div className="bt-kpi-sub mono">
-                    建仓价 {result.entryRawPrice.toFixed(2)} → 现价 {result.endRawPrice.toFixed(2)}（
-                    {result.calendarDays} 天）
+                    建仓价 {result.entryRawPrice.toFixed(2)} → {endDate === null ? '现价' : '终点价'}{' '}
+                    {result.endRawPrice.toFixed(2)}（{result.calendarDays} 天）
                   </div>
                 </div>
 

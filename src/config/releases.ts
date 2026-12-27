@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.16',
+    date: '2026-12-27',
+    summary: '主界面新增「回测」直达按钮，回测弹框标题支持自由输入起止日期并切换「至今」，默认回测近 1 年且自动持久化起止区间。',
+  },
+  {
     version: 'v1.15',
     date: '2026-12-27',
     summary: '「板块日内」接入 IndexedDB 持久化缓存（SWR 秒开），休市与周末再次打开直接复用本地分时曲线，零重复拉取分时接口。',
