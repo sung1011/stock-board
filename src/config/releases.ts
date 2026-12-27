@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.28',
+    date: '2026-12-27',
+    summary: '精简顶部工具栏：外露高频「08:40 挂单」，将回测、沙盘、台账、成本归零、说明书与安装 App 统一收敛至「工具」分组下拉菜单。',
+  },
+  {
     version: 'v1.27',
     date: '2026-12-27',
     summary: '点击「+」可正常打开选股与搜索弹窗浏览标的，点击具体股票的「+ 添加」或直接添加代码时再弹出付费内容提示。',

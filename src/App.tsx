@@ -3,11 +3,7 @@ import {
   BarChart3,
   Bell,
   BellRing,
-  BookOpen,
-  BookOpenCheck,
-  Compass,
   FileText,
-  History,
   LayoutGrid,
   LineChart,
   Moon,
@@ -15,7 +11,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings2,
-  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -90,6 +85,7 @@ import { HoldingsRail } from './components/HoldingsRail';
 import { IntradayChart } from './components/IntradayChart';
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
+import { ToolsMenu } from './components/ToolsMenu';
 import type {
   AlertRecord,
   AlertSettings,
@@ -1074,67 +1070,18 @@ export function App() {
               08:40 挂单
             </button>
 
-            <button
-              id="btn-open-backtest"
-              type="button"
-              className="btn"
-              disabled={!selectedAnalysis}
-              onClick={() => handleOpenBacktest()}
-              title="打开 S5-Pro × R4-Reserve 区间回测与全历史滚动体检"
-            >
-              <History size={14} />
-              回测
-            </button>
-
-            <button
-              id="btn-open-sandbox"
-              type="button"
-              className="btn"
-              disabled={orderedAnalyses.length === 0}
-              onClick={() => setShowSandboxModal(true)}
-              title="打开未来路径「情景沙盘推演器」：基于当前真实持仓与共享现金池进行 What-If 压力测试"
-            >
-              <Compass size={14} />
-              沙盘
-            </button>
-
-            <button
-              id="btn-trade-journal"
-              type="button"
-              className="btn"
-              onClick={() => setShowJournalModal(true)}
-              title="查看实盘成交流水、累计做 T 盈亏与一键撤销"
-            >
-              <BookOpenCheck size={14} />
-              台账
-              {tradeJournal.length > 0 && (
-                <span className="journal-count-pill mono">{tradeJournal.length}</span>
-              )}
-            </button>
-
-            <button
-              id="btn-strategy-spec"
-              type="button"
-              className="btn"
-              onClick={() => setShowSpecModal(true)}
-              title="查看 S5-Pro × R4 完整策略说明书与执行铁律"
-            >
-              <BookOpen size={14} />
-              说明书
-            </button>
-
-            {!isStandalone && (
-              <button
-                id="btn-install-pwa"
-                type="button"
-                className="btn"
-                onClick={() => setShowInstallModal(true)}
-                title="安装到手机或电脑桌面（PWA）"
-              >
-                <Smartphone size={14} />
-                安装 App
-              </button>
-            )}
+            <ToolsMenu
+              canBacktest={Boolean(selectedAnalysis)}
+              canPortfolioAnalysis={orderedAnalyses.length > 0}
+              journalCount={tradeJournal.length}
+              isStandalone={isStandalone}
+              onOpenBacktest={() => handleOpenBacktest()}
+              onOpenSandbox={() => setShowSandboxModal(true)}
+              onOpenJournal={() => setShowJournalModal(true)}
+              onOpenCostZero={() => setShowCostZeroModal(true)}
+              onOpenSpec={() => setShowSpecModal(true)}
+              onOpenInstall={() => setShowInstallModal(true)}
+            />
 
             <button
               id="btn-alert-center"
@@ -1402,6 +1349,7 @@ export function App() {
             onOpenAdd={() => setShowAddModal(true)}
             onOpenRemove={() => setShowRemoveModal(true)}
             onRemoveStock={handleRemoveStock}
+            onOpenSpec={() => setShowSpecModal(true)}
           />
 
           {/* Center Stage: Selected Stock Hero + Intraday/K-Line Chart + Historical B/S Signal Log */}

@@ -11,6 +11,7 @@ interface HoldingsRailProps {
   onOpenAdd: () => void;
   onOpenRemove: () => void;
   onRemoveStock: (code: string) => void;
+  onOpenSpec?: () => void;
 }
 
 function getAlertBadgeClass(sev: AlertSeverity): string {
@@ -42,6 +43,7 @@ export function HoldingsRail({
   onOpenAdd,
   onOpenRemove,
   onRemoveStock,
+  onOpenSpec,
 }: HoldingsRailProps) {
   const [confirmCode, setConfirmCode] = useState<string | null>(null);
 
@@ -219,7 +221,19 @@ export function HoldingsRail({
       {/* Quick Signal Summary Card */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">S5-Pro × R4-Reserve 纪律速查</h3>
+          <h3 className="panel-title">S5×R4 纪律速查</h3>
+          {onOpenSpec && (
+            <button
+              id="btn-rail-open-spec"
+              type="button"
+              className="btn btn-sm"
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+              onClick={onOpenSpec}
+              title="查看完整策略说明书与执行铁律"
+            >
+              说明书
+            </button>
+          )}
         </div>
         <div className="card-body" style={{ fontSize: 12, color: 'var(--text-secondary)', gap: 7 }}>
           <div>
