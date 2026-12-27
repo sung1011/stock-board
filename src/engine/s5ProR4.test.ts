@@ -10,9 +10,12 @@ import {
   computePortfolioReserve,
   enrichDailyBars,
   enrichMonthlyBars,
+  estimateTheoreticalTAvgCost,
+  inferTierFromTShares,
   mapDailyMarkersToMonthly,
   mapDailyMarkersToWeekly,
   simulateS5ProR4,
+  splitTotalSharesToTier,
 } from './s5ProR4';
 import type { DailyBar, DividendRecord, LiveQuote, RawKlineBar, StockMarketBundle, StockPosition } from '../types/stock';
 
@@ -600,5 +603,39 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(heldPlan.nextSell?.price).toBeCloseTo(56.48, 2);
     expect(heldPlan.previewSellPrice).toBeNull();
     expect(heldPlan.r4SellPrice).toBeCloseTo(85.31, 2);
+  });
+
+  it('infers S5-Pro tier (0..4) from T-shares or broker total shares and estimates theoretical T avg cost', () => {
+    // Exact 1-1-2-3 cumulative grid milestones for Ping An (500/grid): 0, 500, 1000, 2000, 3500
+    expect(inferTierFromTShares(0, 500)).toMatchObject({ tier: 0, grids: 0, exact: true });
+    expect(inferTierFromTShares(500, 500)).toMatchObject({ tier: 1, grids: 1, exact: true });
+    expect(inferTierFromTShares(1000, 500)).toMatchObject({ tier: 2, grids: 2, exact: true });
+    expect(inferTierFromTShares(2000, 500)).toMatchObject({ tier: 3, grids: 4, exact: true });
+    expect(inferTierFromTShares(3500, 500)).toMatchObject({ tier: 4, grids: 7, exact: true });
+
+    // Non-exact manual tweak (e.g. 1100 shares = 2.2 grids -> nearest L2 with exact=false)
+    const approx = inferTierFromTShares(1100, 500);
+    expect(approx.tier).toBe(2);
+    expect(approx.exact).toBe(false);
+    expect(approx.expectedTShares).toBe(1000);
+
+    // Split broker total shares into base + T shares -> auto tier
+    const splitL2 = splitTotalSharesToTier(3800, 2800, 500);
+    expect(splitL2.baseShares).toBe(2800);
+    expect(splitL2.tShares).toBe(1000);
+    expect(splitL2.inference.tier).toBe(2);
+
+    // Broker total below base -> reduces baseShares, 0 T shares, tier 0
+    const splitTrimmed = splitTotalSharesToTier(2000, 2800, 500);
+    expect(splitTrimmed.baseShares).toBe(2000);
+    expect(splitTrimmed.tShares).toBe(0);
+    expect(splitTrimmed.inference.tier).toBe(0);
+
+    // Weighted theoretical T avg cost across L1..L3 (1-1-2 weights)
+    const levels: [number, number, number, number] = [54.31, 50.78, 45.95, 39.98];
+    expect(estimateTheoreticalTAvgCost(0, levels)).toBe(0);
+    expect(estimateTheoreticalTAvgCost(1, levels)).toBeCloseTo(54.31, 2);
+    expect(estimateTheoreticalTAvgCost(2, levels)).toBeCloseTo((54.31 + 50.78) / 2, 2);
+    expect(estimateTheoreticalTAvgCost(3, levels)).toBeCloseTo((54.31 + 50.78 + 45.95 * 2) / 4, 2);
   });
 });

@@ -8,6 +8,7 @@ import {
   History,
   Smartphone,
   Snowflake,
+  Wallet,
   Wrench,
 } from 'lucide-react';
 
@@ -16,6 +17,7 @@ export interface ToolsMenuProps {
   canPortfolioAnalysis: boolean;
   journalCount: number;
   isStandalone: boolean;
+  onOpenQuickHoldings: () => void;
   onOpenBacktest: () => void;
   onOpenSandbox: () => void;
   onOpenJournal: () => void;
@@ -36,6 +38,7 @@ export function ToolsMenu({
   canPortfolioAnalysis,
   journalCount,
   isStandalone,
+  onOpenQuickHoldings,
   onOpenBacktest,
   onOpenSandbox,
   onOpenJournal,
@@ -117,7 +120,7 @@ export function ToolsMenu({
         aria-expanded={open}
         aria-controls={open ? 'tools-dropdown-menu' : undefined}
         onClick={handleToggle}
-        title="打开回测、沙盘、台账、成本归零与策略说明书等工具"
+        title="打开快速对账、回测、沙盘、台账、成本归零与策略说明书等工具"
       >
         <Wrench size={14} />
         工具
@@ -140,43 +143,35 @@ export function ToolsMenu({
               maxHeight: coords.maxHeight,
             }}
           >
-            <div className="tools-section-label">回测与推演</div>
-            <button
-              id="menu-item-backtest"
-              type="button"
-              role="menuitem"
-              className="tools-menu-item"
-              disabled={!canBacktest}
-              onClick={() => runAction(onOpenBacktest)}
-            >
-              <span className="tools-item-icon">
-                <History size={15} />
-              </span>
-              <span className="tools-item-body">
-                <span className="tools-item-title">策略回测 &amp; 除息填权</span>
-                <span className="tools-item-desc">区间回测 · 10 年滚动 · 组合联合 · 填权规律</span>
-              </span>
-            </button>
-
-            <button
-              id="menu-item-sandbox"
-              type="button"
-              role="menuitem"
-              className="tools-menu-item"
-              disabled={!canPortfolioAnalysis}
-              onClick={() => runAction(onOpenSandbox)}
-            >
-              <span className="tools-item-icon">
-                <Compass size={15} />
-              </span>
-              <span className="tools-item-body">
-                <span className="tools-item-title">未来情景沙盘</span>
-                <span className="tools-item-desc">暴跌、砍分红与共享现金池 What-If 压力推演</span>
-              </span>
-            </button>
-
-            <div className="tools-divider" />
             <div className="tools-section-label">实盘与成本</div>
+            <button
+              id="menu-item-quick-holdings"
+              type="button"
+              role="menuitem"
+              className="tools-menu-item"
+              onClick={() => runAction(onOpenQuickHoldings)}
+            >
+              <span
+                className="tools-item-icon"
+                style={{
+                  color: 'var(--cfg-personal-color)',
+                  borderColor: 'var(--cfg-personal-border)',
+                  background: 'var(--cfg-personal-bg)',
+                }}
+              >
+                <Wallet size={15} />
+              </span>
+              <span className="tools-item-body">
+                <span className="tools-item-title">
+                  快速录入 / 对账持仓
+                  <span className="cfg-badge personal" style={{ marginLeft: 6, padding: '0 5px', fontSize: 10 }}>
+                    个人
+                  </span>
+                </span>
+                <span className="tools-item-desc">填总股数自动拆 T 仓反推 L0~L4 档位</span>
+              </span>
+            </button>
+
             <button
               id="menu-item-journal"
               type="button"
@@ -214,6 +209,42 @@ export function ToolsMenu({
               <span className="tools-item-body">
                 <span className="tools-item-title">含息含 T 成本归零全景</span>
                 <span className="tools-item-desc">全组合归零进度、安全垫与逐年摊薄曲线</span>
+              </span>
+            </button>
+
+            <div className="tools-divider" />
+            <div className="tools-section-label">回测与推演</div>
+            <button
+              id="menu-item-backtest"
+              type="button"
+              role="menuitem"
+              className="tools-menu-item"
+              disabled={!canBacktest}
+              onClick={() => runAction(onOpenBacktest)}
+            >
+              <span className="tools-item-icon">
+                <History size={15} />
+              </span>
+              <span className="tools-item-body">
+                <span className="tools-item-title">策略回测 &amp; 除息填权</span>
+                <span className="tools-item-desc">区间回测 · 10 年滚动 · 组合联合 · 填权规律</span>
+              </span>
+            </button>
+
+            <button
+              id="menu-item-sandbox"
+              type="button"
+              role="menuitem"
+              className="tools-menu-item"
+              disabled={!canPortfolioAnalysis}
+              onClick={() => runAction(onOpenSandbox)}
+            >
+              <span className="tools-item-icon">
+                <Compass size={15} />
+              </span>
+              <span className="tools-item-body">
+                <span className="tools-item-title">未来情景沙盘</span>
+                <span className="tools-item-desc">暴跌、砍分红与共享现金池 What-If 压力推演</span>
               </span>
             </button>
 

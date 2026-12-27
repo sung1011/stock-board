@@ -380,6 +380,99 @@ export function buildLadderLevels(
   return [l1, l2, l3, l4];
 }
 
+export interface TierInferenceResult {
+  tier: 0 | 1 | 2 | 3 | 4;
+  grids: number;
+  expectedGrids: number;
+  expectedTShares: number;
+  exact: boolean;
+}
+
+/**
+ * Infers which S5-Pro funnel tier (0..4) has been filled based on current T-position shares
+ * against the 1-1-2-3 cumulative grid ladder (0 / 1 / 2 / 4 / 7 grids).
+ */
+export function inferTierFromTShares(
+  tShares: number,
+  unitShares: number,
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): TierInferenceResult {
+  const safeUnit = Math.max(100, unitShares || 100);
+  const safeT = Math.max(0, tShares || 0);
+  if (safeT <= 0) {
+    return { tier: 0, grids: 0, expectedGrids: 0, expectedTShares: 0, exact: true };
+  }
+
+  const grids = safeT / safeUnit;
+  const cumGrids: [number, number, number, number, number] = [
+    0,
+    mults[0],
+    mults[0] + mults[1],
+    mults[0] + mults[1] + mults[2],
+    mults[0] + mults[1] + mults[2] + mults[3],
+  ];
+
+  // Any positive T shares is at least L1; choose nearest milestone among L1..L4
+  let bestTier: 1 | 2 | 3 | 4 = 1;
+  let bestDist = Math.abs(grids - cumGrids[1]);
+  for (const t of [2, 3, 4] as const) {
+    const dist = Math.abs(grids - cumGrids[t]);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestTier = t;
+    }
+  }
+
+  const expectedGrids = cumGrids[bestTier];
+  const expectedTShares = Math.round(expectedGrids * safeUnit);
+  return {
+    tier: bestTier,
+    grids,
+    expectedGrids,
+    expectedTShares,
+    exact: Math.abs(safeT - expectedTShares) < 1,
+  };
+}
+
+/**
+ * Splits broker total shares into baseShares + T-shares and infers the corresponding S5-Pro tier.
+ * If broker totalShares < baseShares, baseShares scales down to totalShares with 0 T-shares.
+ */
+export function splitTotalSharesToTier(
+  totalShares: number,
+  baseShares: number,
+  unitShares: number,
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): { baseShares: number; tShares: number; inference: TierInferenceResult } {
+  const safeTotal = Math.max(0, Math.round(totalShares || 0));
+  const safeBase = Math.max(0, Math.round(baseShares || 0));
+  const nextBase = safeTotal < safeBase ? safeTotal : safeBase;
+  const nextT = Math.max(0, safeTotal - nextBase);
+  return {
+    baseShares: nextBase,
+    tShares: nextT,
+    inference: inferTierFromTShares(nextT, unitShares, mults),
+  };
+}
+
+/**
+ * Estimates weighted-average T-position cost assuming fills at theoretical L1..L(tier) ladder prices.
+ */
+export function estimateTheoreticalTAvgCost(
+  tier: 0 | 1 | 2 | 3 | 4,
+  levels: [number, number, number, number],
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): number {
+  if (tier <= 0) return 0;
+  let weightedSum = 0;
+  let totalMult = 0;
+  for (let i = 0; i < tier; i++) {
+    weightedSum += levels[i] * mults[i];
+    totalMult += mults[i];
+  }
+  return totalMult > 0 ? round2(weightedSum / totalMult) : 0;
+}
+
 /**
  * Runs the S5-Pro × R4 single-stock historical simulation to generate B/S chart markers.
  * Faithfully mirrors `run_regime_s5(mode="R4_val_only")` from Untitled0.ipynb Cell 9.

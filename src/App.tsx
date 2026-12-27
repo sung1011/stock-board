@@ -122,6 +122,9 @@ const MiniStockChart = lazy(() =>
 const PortfolioSettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.PortfolioSettingsModal })),
 );
+const QuickHoldingsModal = lazy(() =>
+  import('./components/QuickHoldingsModal').then((m) => ({ default: m.QuickHoldingsModal })),
+);
 const SyncImportModal = lazy(() =>
   import('./components/SyncImportModal').then((m) => ({ default: m.SyncImportModal })),
 );
@@ -203,6 +206,7 @@ export function App() {
   const [showJournalModal, setShowJournalModal] = useState(false);
   const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [showCostZeroModal, setShowCostZeroModal] = useState(false);
+  const [showQuickHoldingsModal, setShowQuickHoldingsModal] = useState(false);
   const [pendingTradeModal, setPendingTradeModal] = useState<{
     mode: 'buy' | 'sell';
     code: string;
@@ -982,11 +986,11 @@ export function App() {
             id="btn-account-summary"
             type="button"
             className="account-strip"
-            onClick={() => setShowSettingsModal(true)}
+            onClick={() => setShowQuickHoldingsModal(true)}
             title={
               portfolioReserve.totalReservedCash > 0
-                ? `在途马丁救命子弹预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)} 万，R4 可动用富余现金 ${(portfolioReserve.availableR4Cash / 10000).toFixed(2)} 万 · 点击修改参数`
-                : '点击修改共享现金池、保护红线与 S5-Pro × R4-Reserve 参数'
+                ? `在途马丁救命子弹预留 ${(portfolioReserve.totalReservedCash / 10000).toFixed(2)} 万，R4 可动用富余现金 ${(portfolioReserve.availableR4Cash / 10000).toFixed(2)} 万 · 点击快速录入/对账持仓`
+                : '点击快速录入/对账共享现金池与当前持仓股数（自动反推已买档位）'
             }
           >
             <div className="account-metric">
@@ -1075,6 +1079,7 @@ export function App() {
               canPortfolioAnalysis={orderedAnalyses.length > 0}
               journalCount={tradeJournal.length}
               isStandalone={isStandalone}
+              onOpenQuickHoldings={() => setShowQuickHoldingsModal(true)}
               onOpenBacktest={() => handleOpenBacktest()}
               onOpenSandbox={() => setShowSandboxModal(true)}
               onOpenJournal={() => setShowJournalModal(true)}
@@ -1554,6 +1559,7 @@ export function App() {
                 analysis={selectedAnalysis}
                 portfolioReserve={portfolioReserve}
                 tradeJournal={tradeJournal}
+                mults={config.params.mults}
                 canRemove={!LOCK_CORE_HOLDINGS && config.stocks.length > MIN_HOLDINGS}
                 onUpdatePosition={handleUpdatePosition}
                 onQuickFillBuy={handleQuickFillBuy}
@@ -1561,6 +1567,7 @@ export function App() {
                 onOpenExDivAdjust={(code) => setExDivModalCode(code)}
                 onOpenExDivStats={(code) => handleOpenBacktest(code, undefined, 'exdiv')}
                 onOpenCostZeroModal={() => setShowCostZeroModal(true)}
+                onOpenQuickHoldings={() => setShowQuickHoldingsModal(true)}
                 onRemoveStock={handleRemoveStock}
               />
             </ErrorBoundary>
@@ -1592,6 +1599,23 @@ export function App() {
             <MorningReportModal reportText={morningReportText} onClose={() => setShowReportModal(false)} />
           )}
 
+          {showQuickHoldingsModal && (
+            <QuickHoldingsModal
+              config={config}
+              analyses={analyses}
+              onSave={(next) => {
+                const normalizedNext: PortfolioConfig = {
+                  ...next,
+                  stocks: enforceCoreHoldings(next.stocks),
+                };
+                setConfig(normalizedNext);
+                notify('已同步更新当前持仓、共享现金池与自动推算档位');
+              }}
+              onOpenStrategySettings={() => setShowSettingsModal(true)}
+              onClose={() => setShowQuickHoldingsModal(false)}
+            />
+          )}
+
           {showSettingsModal && (
             <PortfolioSettingsModal
               config={config}
@@ -1606,12 +1630,13 @@ export function App() {
                 if (hasUnloaded) {
                   void loadMissingBundles(normalizedNext.stocks, false);
                 }
-                notify('已更新共享现金池与 S5-Pro × R4 参数');
+                notify('已更新个人资金与 S5-Pro × R4 策略规则');
               }}
               onApplySyncedPayload={handleApplySyncedPayload}
               cacheBootSummary={cacheBootSummary}
               onClearMarketCache={handleClearMarketCache}
               onInitializeApp={handleInitializeApp}
+              onOpenQuickHoldings={() => setShowQuickHoldingsModal(true)}
               onClose={() => setShowSettingsModal(false)}
             />
           )}

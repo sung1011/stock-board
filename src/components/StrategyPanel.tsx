@@ -1,5 +1,22 @@
-import { ArrowDownCircle, ArrowUpCircle, CalendarClock, Lock, Shield, ShieldAlert, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Calculator,
+  CalendarClock,
+  Lock,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
 import { LOCK_CORE_HOLDINGS } from '../config/defaults';
+import {
+  estimateTheoreticalTAvgCost,
+  inferTierFromTShares,
+  splitTotalSharesToTier,
+} from '../engine/s5ProR4';
 import { CostZeroCard } from './CostZeroCard';
 import type {
   PortfolioReserveSummary,
@@ -12,6 +29,7 @@ interface StrategyPanelProps {
   analysis: StockAnalysis;
   portfolioReserve: PortfolioReserveSummary;
   tradeJournal?: TradeJournalEntry[];
+  mults?: [number, number, number, number];
   canRemove: boolean;
   onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
   onQuickFillBuy: (code: string) => void;
@@ -19,6 +37,7 @@ interface StrategyPanelProps {
   onOpenExDivAdjust: (code: string) => void;
   onOpenExDivStats?: (code: string) => void;
   onOpenCostZeroModal?: () => void;
+  onOpenQuickHoldings?: () => void;
   onRemoveStock: (code: string) => void;
 }
 
@@ -26,6 +45,7 @@ export function StrategyPanel({
   analysis,
   portfolioReserve,
   tradeJournal = [],
+  mults = [1, 1, 2, 3],
   canRemove,
   onUpdatePosition,
   onQuickFillBuy,
@@ -33,12 +53,28 @@ export function StrategyPanel({
   onOpenExDivAdjust,
   onOpenExDivStats,
   onOpenCostZeroModal,
+  onOpenQuickHoldings,
   onRemoveStock,
 }: StrategyPanelProps) {
   const { position, orderPlan, stats } = analysis;
+  const [totalDraftState, setTotalDraftState] = useState<{ code: string; value: string } | null>(null);
   const dyPct = orderPlan.dy * 100;
   // Gauge scale 0% .. 7.0%
   const gaugePos = Math.max(2, Math.min(98, (dyPct / 7.0) * 100));
+  const totalShares = position.baseShares + position.tShares;
+  const activeTotalDraft =
+    totalDraftState && totalDraftState.code === position.code ? totalDraftState.value : null;
+  const displayTotalShares = activeTotalDraft !== null ? activeTotalDraft : String(totalShares);
+  const draftTotalNum =
+    activeTotalDraft !== null && activeTotalDraft.trim() !== ''
+      ? Math.max(0, Math.round(Number(activeTotalDraft) || 0))
+      : null;
+  const isTotalBelowBase = draftTotalNum !== null && draftTotalNum < position.baseShares;
+  const tierInfer = inferTierFromTShares(position.tShares, position.unitShares, mults);
+  const estTCost =
+    position.tier > 0
+      ? estimateTheoreticalTAvgCost(position.tier, orderPlan.levels, mults)
+      : 0;
 
   return (
     <aside className="strategy-rail" aria-label="S5-Pro 挂单与持仓配置">
@@ -385,26 +421,37 @@ export function StrategyPanel({
         onOpenFullModal={() => onOpenCostZeroModal?.()}
       />
 
-      {/* 3. Editable Current Holding Parameters */}
+      {/* 3. Color-Separated Personal Holdings (Blue) & Strategy Anchors (Amber) */}
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">实盘持仓配置 ({position.code})</h2>
+          <h2 className="panel-title">
+            持仓与锚点 ({position.code})
+            <span className="cfg-badge personal">个人</span>
+            <span className="cfg-badge strategy">策略</span>
+          </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              id="btn-exdiv-adjust"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onOpenExDivAdjust(position.code)}
-              title="规则四：除息日按每股派息一键下调锁定高点与 T 仓成本"
-            >
-              <CalendarClock size={13} />
-              除息调价
-            </button>
+            {onOpenQuickHoldings && (
+              <button
+                id="btn-strategy-open-qh"
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  borderColor: 'var(--cfg-personal-border)',
+                  color: 'var(--cfg-personal-color)',
+                  background: 'var(--cfg-personal-bg)',
+                }}
+                onClick={onOpenQuickHoldings}
+                title="一屏同步输入共享现金池与平安、招行持仓总股数"
+              >
+                <Wallet size={12} />
+                同屏对账
+              </button>
+            )}
             {LOCK_CORE_HOLDINGS ? (
               <span
                 id="badge-holding-locked"
                 className="badge badge-neutral"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 7px' }}
                 title="当前已锁定中国平安与招商银行两只核心持仓，暂不开启增删变更"
               >
                 <Lock size={11} />
@@ -426,147 +473,316 @@ export function StrategyPanel({
           </div>
         </div>
 
-        <div className="card-body">
-          <div className="form-grid">
+        <div className="card-body" style={{ gap: 10 }}>
+          {/* Zone A: Personal Account Holdings (Blue) */}
+          <div id="sp-personal-zone" className="cfg-zone personal">
+            <div className="cfg-zone-head">
+              <span className="cfg-zone-title">
+                <span className="cfg-dot personal" />
+                个人持仓配置
+              </span>
+              <span className="cfg-zone-hint">改总股数自动拆 T 仓并推算档位</span>
+            </div>
+
+            {/* Broker Total Shares -> Auto split & tier inference */}
             <div className="field">
-              <label htmlFor="inp-base-shares">核心底仓（股）</label>
+              <label htmlFor="inp-total-shares">券商当前总持仓（股 · 自动扣底仓算已买档位）</label>
               <input
-                id="inp-base-shares"
+                id="inp-total-shares"
                 type="number"
                 step={100}
                 min={0}
-                className="input"
-                value={position.baseShares}
-                onChange={(e) =>
-                  onUpdatePosition(position.code, { baseShares: Math.max(0, Number(e.target.value) || 0) })
-                }
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="inp-unit-shares">标准单格（股/格）</label>
-              <input
-                id="inp-unit-shares"
-                type="number"
-                step={100}
-                min={100}
-                className="input"
-                value={position.unitShares}
-                onChange={(e) =>
+                className="input qh-total-input"
+                value={displayTotalShares}
+                onChange={(e) => {
+                  const rawStr = e.target.value;
+                  setTotalDraftState({ code: position.code, value: rawStr });
+                  const trimmed = rawStr.trim();
+                  if (trimmed === '') return;
+                  const parsed = Math.max(0, Math.round(Number(trimmed) || 0));
+                  if (parsed < position.baseShares) {
+                    onUpdatePosition(position.code, { tShares: 0, tier: 0, tAvgCost: 0 });
+                    return;
+                  }
+                  const { tShares, inference } = splitTotalSharesToTier(
+                    parsed,
+                    position.baseShares,
+                    position.unitShares,
+                    mults,
+                  );
+                  const nextEst =
+                    inference.tier > 0
+                      ? estimateTheoreticalTAvgCost(inference.tier, orderPlan.levels, mults)
+                      : 0;
                   onUpdatePosition(position.code, {
-                    unitShares: Math.max(100, Number(e.target.value) || 100),
-                  })
-                }
+                    tShares,
+                    tier: inference.tier,
+                    tAvgCost:
+                      inference.tier === 0
+                        ? 0
+                        : position.tAvgCost > 0
+                          ? position.tAvgCost
+                          : nextEst,
+                  });
+                }}
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="inp-t-shares">机动 T 仓（股）</label>
-              <input
-                id="inp-t-shares"
-                type="number"
-                step={100}
-                min={0}
-                className="input"
-                value={position.tShares}
-                onChange={(e) =>
-                  onUpdatePosition(position.code, { tShares: Math.max(0, Number(e.target.value) || 0) })
-                }
-              />
+            <div id="sp-tier-infer" className="cfg-infer-bar mono">
+              {isTotalBelowBase ? (
+                <>
+                  <span>
+                    <Calculator size={11} style={{ verticalAlign: '-1px', marginRight: 4, color: 'var(--cfg-personal-color)' }} />
+                    低于底仓（{position.baseShares} 股）
+                  </span>
+                  <button
+                    type="button"
+                    className="cfg-est-btn"
+                    onClick={() => {
+                      onUpdatePosition(position.code, {
+                        baseShares: draftTotalNum,
+                        tShares: 0,
+                        tier: 0,
+                        tAvgCost: 0,
+                      });
+                      setTotalDraftState(null);
+                    }}
+                  >
+                    同步底仓为 {draftTotalNum}
+                  </button>
+                </>
+              ) : position.tShares > 0 ? (
+                <>
+                  <span>
+                    <Calculator size={11} style={{ verticalAlign: '-1px', marginRight: 4, color: 'var(--cfg-personal-color)' }} />
+                    T仓 <strong>{position.tShares}</strong> 股（{tierInfer.grids.toFixed(1)}格）
+                  </span>
+                  <span className="cfg-badge personal">
+                    推算 L{tierInfer.tier}
+                    {!tierInfer.exact && `·标${tierInfer.expectedTShares}`}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <Calculator size={11} style={{ verticalAlign: '-1px', marginRight: 4, color: 'var(--cfg-personal-color)' }} />
+                    T 仓空仓（全为底仓）
+                  </span>
+                  <span className="badge badge-neutral">0 档待买 L1</span>
+                </>
+              )}
             </div>
 
-            <div className="field">
-              <label htmlFor="inp-t-cost">T 仓均价（元）</label>
-              <input
-                id="inp-t-cost"
-                type="number"
-                step={0.01}
-                min={0}
-                className="input"
-                value={position.tAvgCost || ''}
-                placeholder="0.00"
-                onChange={(e) =>
-                  onUpdatePosition(position.code, { tAvgCost: Math.max(0, Number(e.target.value) || 0) })
-                }
-              />
-            </div>
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="inp-base-shares">核心底仓（股）</label>
+                <input
+                  id="inp-base-shares"
+                  type="number"
+                  step={100}
+                  min={0}
+                  className="input"
+                  value={position.baseShares}
+                  onChange={(e) => {
+                    setTotalDraftState(null);
+                    onUpdatePosition(position.code, { baseShares: Math.max(0, Number(e.target.value) || 0) });
+                  }}
+                />
+              </div>
 
-            <div className="field">
-              <label htmlFor="inp-tier">已触发层数</label>
-              <select
-                id="inp-tier"
-                className="input"
-                value={position.tier}
-                onChange={(e) =>
-                  onUpdatePosition(position.code, {
-                    tier: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
-                  })
-                }
+              <div className="field">
+                <label htmlFor="inp-unit-shares">标准单格（股/格）</label>
+                <input
+                  id="inp-unit-shares"
+                  type="number"
+                  step={100}
+                  min={100}
+                  className="input"
+                  value={position.unitShares}
+                  onChange={(e) => {
+                    const nextUnit = Math.max(100, Number(e.target.value) || 100);
+                    const inf = inferTierFromTShares(position.tShares, nextUnit, mults);
+                    onUpdatePosition(position.code, {
+                      unitShares: nextUnit,
+                      tier: inf.tier,
+                    });
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="inp-t-shares">机动 T 仓（股 · 自动推档）</label>
+                <input
+                  id="inp-t-shares"
+                  type="number"
+                  step={100}
+                  min={0}
+                  className="input"
+                  value={position.tShares}
+                  onChange={(e) => {
+                    setTotalDraftState(null);
+                    const nextT = Math.max(0, Number(e.target.value) || 0);
+                    const inf = inferTierFromTShares(nextT, position.unitShares, mults);
+                    const nextEst =
+                      inf.tier > 0
+                        ? estimateTheoreticalTAvgCost(inf.tier, orderPlan.levels, mults)
+                        : 0;
+                    onUpdatePosition(position.code, {
+                      tShares: nextT,
+                      tier: inf.tier,
+                      tAvgCost:
+                        inf.tier === 0 ? 0 : position.tAvgCost > 0 ? position.tAvgCost : nextEst,
+                    });
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <label
+                  htmlFor="inp-t-cost"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 4,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span>T 仓均价</span>
+                  {estTCost > 0 && (
+                    <button
+                      id="btn-sp-est-tcost"
+                      type="button"
+                      className="cfg-est-btn mono"
+                      onClick={() => onUpdatePosition(position.code, { tAvgCost: estTCost })}
+                      title={`按 L1~L${position.tier} 理论档位加权估算`}
+                    >
+                      <Sparkles size={10} style={{ verticalAlign: '-1px', marginRight: 2 }} />
+                      估 {estTCost.toFixed(2)}
+                    </button>
+                  )}
+                </label>
+                <input
+                  id="inp-t-cost"
+                  type="number"
+                  step={0.01}
+                  min={0}
+                  className="input"
+                  value={position.tAvgCost || ''}
+                  placeholder={estTCost > 0 ? estTCost.toFixed(2) : '0.00'}
+                  onChange={(e) =>
+                    onUpdatePosition(position.code, { tAvgCost: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
+              </div>
+
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label htmlFor="inp-tier">已触发层数（由 T 仓自动反推，亦可手动微调）</label>
+                <select
+                  id="inp-tier"
+                  className="input"
+                  value={position.tier}
+                  onChange={(e) =>
+                    onUpdatePosition(position.code, {
+                      tier: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
+                    })
+                  }
+                >
+                  <option value={0}>0 · 空仓待买 L1</option>
+                  <option value={1}>1 · 已成交 L1</option>
+                  <option value={2}>2 · 已成交 L2</option>
+                  <option value={3}>3 · 已成交 L3</option>
+                  <option value={4}>4 · 已成交 L4</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Zone B: Strategy Anchors & Dividend Safeguards (Amber) */}
+          <div id="sp-strategy-zone" className="cfg-zone strategy">
+            <div className="cfg-zone-head">
+              <span className="cfg-zone-title">
+                <span className="cfg-dot strategy" />
+                策略锚点与红利参数
+              </span>
+              <button
+                id="btn-exdiv-adjust"
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  height: 24,
+                  padding: '0 8px',
+                  fontSize: 11,
+                  borderColor: 'var(--cfg-strategy-border)',
+                  color: 'var(--cfg-strategy-color)',
+                  background: 'var(--bg-surface)',
+                }}
+                onClick={() => onOpenExDivAdjust(position.code)}
+                title="规则四：除息日按每股派息一键下调锁定高点与 T 仓成本"
               >
-                <option value={0}>0 · 空仓待买 L1</option>
-                <option value={1}>1 · 已成交 L1</option>
-                <option value={2}>2 · 已成交 L2</option>
-                <option value={3}>3 · 已成交 L3</option>
-                <option value={4}>4 · 已成交 L4</option>
-              </select>
+                <CalendarClock size={12} />
+                除息调价
+              </button>
             </div>
 
-            <div className="field">
-              <label htmlFor="inp-locked-high">锁定高点（空=自动60日）</label>
-              <input
-                id="inp-locked-high"
-                type="number"
-                step={0.01}
-                min={0}
-                className="input"
-                value={position.lockedHigh ?? ''}
-                placeholder={`自动 ${orderPlan.high60d.toFixed(2)}`}
-                onChange={(e) => {
-                  const val = e.target.value.trim();
-                  onUpdatePosition(position.code, {
-                    lockedHigh: val === '' ? null : Math.max(0.01, Number(val) || 0),
-                  });
-                }}
-              />
-            </div>
+            <div className="form-grid">
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label htmlFor="inp-locked-high">锁定高点（空=自动60日高点，L1成交后焊死）</label>
+                <input
+                  id="inp-locked-high"
+                  type="number"
+                  step={0.01}
+                  min={0}
+                  className="input"
+                  value={position.lockedHigh ?? ''}
+                  placeholder={`自动 ${orderPlan.high60d.toFixed(2)}`}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    onUpdatePosition(position.code, {
+                      lockedHigh: val === '' ? null : Math.max(0.01, Number(val) || 0),
+                    });
+                  }}
+                />
+              </div>
 
-            <div className="field">
-              <label htmlFor="inp-divs-per-year">每年派息次数（防重叠）</label>
-              <select
-                id="inp-divs-per-year"
-                className="input"
-                value={position.divsPerYear ?? 'auto'}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  onUpdatePosition(position.code, {
-                    divsPerYear: val === 'auto' ? null : Number(val),
-                  });
-                }}
-              >
-                <option value="2">2 次/年（中报+年报）</option>
-                <option value="1">1 次/年（仅年报）</option>
-                <option value="4">4 次/年（季度派息）</option>
-                <option value="auto">自动（365日滚动）</option>
-              </select>
-            </div>
+              <div className="field">
+                <label htmlFor="inp-divs-per-year">每年派息次数（防重叠）</label>
+                <select
+                  id="inp-divs-per-year"
+                  className="input"
+                  value={position.divsPerYear ?? 'auto'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onUpdatePosition(position.code, {
+                      divsPerYear: val === 'auto' ? null : Number(val),
+                    });
+                  }}
+                >
+                  <option value="2">2 次/年（中报+年报）</option>
+                  <option value="1">1 次/年（仅年报）</option>
+                  <option value="4">4 次/年（季度派息）</option>
+                  <option value="auto">自动（365日滚动）</option>
+                </select>
+              </div>
 
-            <div className="field">
-              <label htmlFor="inp-expected-div">预期年派息（元/股·防砍息）</label>
-              <input
-                id="inp-expected-div"
-                type="number"
-                step={0.05}
-                min={0}
-                className="input"
-                value={position.expectedAnnualDiv ?? ''}
-                placeholder={`干净 ${orderPlan.divTtm.toFixed(3)}`}
-                onChange={(e) => {
-                  const val = e.target.value.trim();
-                  onUpdatePosition(position.code, {
-                    expectedAnnualDiv: val === '' ? null : Math.max(0.001, Number(val) || 0),
-                  });
-                }}
-              />
+              <div className="field">
+                <label htmlFor="inp-expected-div">预期年派息（元/股·防砍息）</label>
+                <input
+                  id="inp-expected-div"
+                  type="number"
+                  step={0.05}
+                  min={0}
+                  className="input"
+                  value={position.expectedAnnualDiv ?? ''}
+                  placeholder={`干净 ${orderPlan.divTtm.toFixed(3)}`}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    onUpdatePosition(position.code, {
+                      expectedAnnualDiv: val === '' ? null : Math.max(0.001, Number(val) || 0),
+                    });
+                  }}
+                />
+              </div>
             </div>
           </div>
 

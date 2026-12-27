@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.29',
+    date: '2026-12-27',
+    summary: '新增「快速对账持仓」同屏录入，填券商总股数自动拆 T 仓反推 L0~L4 档位与估算均价，并用蓝/琥珀色清晰区分个人配置与策略配置。',
+  },
+  {
     version: 'v1.28',
     date: '2026-12-27',
     summary: '精简顶部工具栏：外露高频「08:40 挂单」，将回测、沙盘、台账、成本归零、说明书与安装 App 统一收敛至「工具」分组下拉菜单。',
