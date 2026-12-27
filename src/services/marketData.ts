@@ -1,4 +1,5 @@
 import type {
+  BondYieldPoint,
   DailyBar,
   DividendRecord,
   LiveQuote,
@@ -7,6 +8,7 @@ import type {
   SearchCandidate,
   StockMarketBundle,
   StockPosition,
+  ValuationPoint,
 } from '../types/stock';
 
 export function inferMarket(code: string): MarketPrefix {
@@ -170,18 +172,15 @@ async function fetchTencentKline(
 }
 
 const dividendCache = new Map<string, DividendRecord[]>();
+const valuationCache = new Map<string, ValuationPoint[]>();
+let bondYieldPromise: Promise<BondYieldPoint[]> | null = null;
 
-export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
-  const clean = code.trim();
-  const cached = dividendCache.get(clean);
-  if (cached) return Promise.resolve(cached);
-
+function requestEastmoneyJsonp<T>(paramsObj: Record<string, string>, timeoutMs = 8000): Promise<T | null> {
   if (typeof document === 'undefined') {
-    return Promise.resolve([]);
+    return Promise.resolve(null);
   }
-
   return new Promise((resolve) => {
-    const cbName = `__emDivCb_${clean}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const cbName = `__emCb_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
     const script = document.createElement('script');
     let settled = false;
 
@@ -195,54 +194,155 @@ export function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
 
     const timer = window.setTimeout(() => {
       cleanup();
-      resolve([]);
-    }, 6000);
+      resolve(null);
+    }, timeoutMs);
 
-    (window as unknown as Record<string, unknown>)[cbName] = (payload: {
-      result?: {
-        data?: Array<{
-          EX_DIVIDEND_DATE?: string;
-          EQUITY_RECORD_DATE?: string;
-          PRETAX_BONUS_RMB?: number;
-          IMPL_PLAN_PROFILE?: string;
-        }>;
-      };
-    }) => {
+    (window as unknown as Record<string, unknown>)[cbName] = (payload: T) => {
       cleanup();
-      const rows = payload?.result?.data ?? [];
-      const records: DividendRecord[] = [];
-      for (const r of rows) {
-        if (!r.EX_DIVIDEND_DATE || typeof r.PRETAX_BONUS_RMB !== 'number' || r.PRETAX_BONUS_RMB <= 0) {
-          continue;
-        }
-        records.push({
-          exDate: r.EX_DIVIDEND_DATE.slice(0, 10),
-          recordDate: r.EQUITY_RECORD_DATE ? r.EQUITY_RECORD_DATE.slice(0, 10) : undefined,
-          cashPerShare: Number((r.PRETAX_BONUS_RMB / 10).toFixed(4)),
-          planText: r.IMPL_PLAN_PROFILE,
-        });
-      }
-      dividendCache.set(clean, records);
-      resolve(records);
+      resolve(payload);
     };
 
-    const params = new URLSearchParams({
-      reportName: 'RPT_SHAREBONUS_DET',
-      columns: 'SECURITY_CODE,EX_DIVIDEND_DATE,EQUITY_RECORD_DATE,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE',
-      filter: `(SECURITY_CODE="${clean}")`,
-      pageSize: '30',
-      sortColumns: 'EX_DIVIDEND_DATE',
-      sortTypes: '-1',
-      callback: cbName,
-    });
+    const params = new URLSearchParams({ ...paramsObj, callback: cbName });
     script.src = `https://datacenter-web.eastmoney.com/api/data/v1/get?${params.toString()}`;
     script.async = true;
     script.onerror = () => {
       cleanup();
-      resolve([]);
+      resolve(null);
     };
     document.head.appendChild(script);
   });
+}
+
+export async function fetchDividendsJsonp(code: string): Promise<DividendRecord[]> {
+  const clean = code.trim();
+  const cached = dividendCache.get(clean);
+  if (cached) return cached;
+
+  const payload = await requestEastmoneyJsonp<{
+    result?: {
+      data?: Array<{
+        EX_DIVIDEND_DATE?: string;
+        EQUITY_RECORD_DATE?: string;
+        PRETAX_BONUS_RMB?: number;
+        IMPL_PLAN_PROFILE?: string;
+      }>;
+    };
+  }>({
+    reportName: 'RPT_SHAREBONUS_DET',
+    columns: 'SECURITY_CODE,EX_DIVIDEND_DATE,EQUITY_RECORD_DATE,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE',
+    filter: `(SECURITY_CODE="${clean}")`,
+    pageSize: '30',
+    sortColumns: 'EX_DIVIDEND_DATE',
+    sortTypes: '-1',
+  });
+
+  const rows = payload?.result?.data ?? [];
+  const records: DividendRecord[] = [];
+  for (const r of rows) {
+    if (!r.EX_DIVIDEND_DATE || typeof r.PRETAX_BONUS_RMB !== 'number' || r.PRETAX_BONUS_RMB <= 0) {
+      continue;
+    }
+    records.push({
+      exDate: r.EX_DIVIDEND_DATE.slice(0, 10),
+      recordDate: r.EQUITY_RECORD_DATE ? r.EQUITY_RECORD_DATE.slice(0, 10) : undefined,
+      cashPerShare: Number((r.PRETAX_BONUS_RMB / 10).toFixed(4)),
+      planText: r.IMPL_PLAN_PROFILE,
+    });
+  }
+  dividendCache.set(clean, records);
+  return records;
+}
+
+export async function fetchValuationHistoryJsonp(code: string): Promise<ValuationPoint[]> {
+  const clean = code.trim();
+  const cached = valuationCache.get(clean);
+  if (cached) return cached;
+
+  const payload = await requestEastmoneyJsonp<{
+    result?: {
+      data?: Array<{
+        TRADE_DATE?: string;
+        PB_MRQ?: number;
+        PE_TTM?: number;
+        CLOSE_PRICE?: number;
+      }>;
+    };
+  }>({
+    reportName: 'RPT_VALUEANALYSIS_DET',
+    columns: 'TRADE_DATE,PB_MRQ,PE_TTM,CLOSE_PRICE',
+    filter: `(SECURITY_CODE="${clean}")`,
+    pageSize: '1300',
+    sortColumns: 'TRADE_DATE',
+    sortTypes: '-1',
+  });
+
+  const rows = payload?.result?.data ?? [];
+  const points: ValuationPoint[] = [];
+  for (const r of rows) {
+    if (!r.TRADE_DATE) continue;
+    points.push({
+      date: r.TRADE_DATE.slice(0, 10),
+      pb: typeof r.PB_MRQ === 'number' && Number.isFinite(r.PB_MRQ) && r.PB_MRQ > 0 ? r.PB_MRQ : null,
+      peTtm:
+        typeof r.PE_TTM === 'number' && Number.isFinite(r.PE_TTM) && r.PE_TTM > 0 && r.PE_TTM < 500
+          ? r.PE_TTM
+          : null,
+      closePrice:
+        typeof r.CLOSE_PRICE === 'number' && Number.isFinite(r.CLOSE_PRICE) && r.CLOSE_PRICE > 0
+          ? r.CLOSE_PRICE
+          : null,
+    });
+  }
+  points.sort((a, b) => a.date.localeCompare(b.date));
+  valuationCache.set(clean, points);
+  return points;
+}
+
+export function fetchChina10yYieldJsonp(): Promise<BondYieldPoint[]> {
+  if (bondYieldPromise) return bondYieldPromise;
+
+  bondYieldPromise = (async () => {
+    const pages = await Promise.all(
+      ['1', '2', '3'].map((pageNumber) =>
+        requestEastmoneyJsonp<{
+          result?: {
+            data?: Array<{
+              SOLAR_DATE?: string;
+              EMM00166466?: number;
+            }>;
+          };
+        }>({
+          reportName: 'RPTA_WEB_TREASURYYIELD',
+          columns: 'SOLAR_DATE,EMM00166466',
+          pageSize: '500',
+          pageNumber,
+          sortColumns: 'SOLAR_DATE',
+          sortTypes: '-1',
+        }),
+      ),
+    );
+
+    const byDate = new Map<string, number>();
+    for (const p of pages) {
+      for (const r of p?.result?.data ?? []) {
+        if (!r.SOLAR_DATE || typeof r.EMM00166466 !== 'number' || !Number.isFinite(r.EMM00166466)) {
+          continue;
+        }
+        byDate.set(r.SOLAR_DATE.slice(0, 10), r.EMM00166466);
+      }
+    }
+
+    const result: BondYieldPoint[] = Array.from(byDate.entries())
+      .map(([date, yield10y]) => ({ date, yield10y }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (result.length === 0) {
+      bondYieldPromise = null;
+    }
+    return result;
+  })();
+
+  return bondYieldPromise;
 }
 
 /**
@@ -364,13 +464,16 @@ export async function fetchStockBundle(
   const mkt = market ?? inferMarket(code);
   const symbol = formatSymbol(code, mkt);
 
-  const [rawDaily, qfqDaily, qfqWeekly, dividendsFetched, quoteMap] = await Promise.all([
-    fetchTencentKline(symbol, 'day', 640, ''),
-    fetchTencentKline(symbol, 'day', 640, 'qfq'),
-    fetchTencentKline(symbol, 'week', 260, 'qfq'),
-    fetchDividendsJsonp(code),
-    preloadedQuote ? Promise.resolve({ [symbol]: preloadedQuote }) : fetchLiveQuotes([{ code, market: mkt }]),
-  ]);
+  const [rawDaily, qfqDaily, qfqWeekly, dividendsFetched, valuations, bondYields, quoteMap] =
+    await Promise.all([
+      fetchTencentKline(symbol, 'day', 640, ''),
+      fetchTencentKline(symbol, 'day', 640, 'qfq'),
+      fetchTencentKline(symbol, 'week', 260, 'qfq'),
+      fetchDividendsJsonp(code),
+      fetchValuationHistoryJsonp(code),
+      fetchChina10yYieldJsonp(),
+      preloadedQuote ? Promise.resolve({ [symbol]: preloadedQuote }) : fetchLiveQuotes([{ code, market: mkt }]),
+    ]);
 
   const quote = quoteMap[symbol];
   if (!quote || rawDaily.length === 0 || qfqDaily.length === 0) {
@@ -416,6 +519,8 @@ export async function fetchStockBundle(
     dailyBars,
     weeklyBars,
     dividends,
+    valuations,
+    bondYields,
     fetchedAt: Date.now(),
   };
 }

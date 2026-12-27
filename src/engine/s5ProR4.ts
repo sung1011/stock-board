@@ -1,5 +1,6 @@
 import type {
   AlertSeverity,
+  BondYieldPoint,
   DailyBar,
   DividendNotice,
   DividendRecord,
@@ -18,6 +19,7 @@ import type {
   StockMarketBundle,
   StockPosition,
   StrategyParams,
+  ValuationPoint,
   WeeklyEnrichedBar,
 } from '../types/stock';
 
@@ -47,6 +49,100 @@ function calcSma(values: number[], period: number): Array<number | null> {
   return out;
 }
 
+export function calcMacd(
+  closes: number[],
+  fast = 12,
+  slow = 26,
+  signal = 9,
+): { dif: Array<number | null>; dea: Array<number | null>; hist: Array<number | null> } {
+  const n = closes.length;
+  const dif: Array<number | null> = new Array(n).fill(null);
+  const dea: Array<number | null> = new Array(n).fill(null);
+  const hist: Array<number | null> = new Array(n).fill(null);
+  if (n === 0) return { dif, dea, hist };
+
+  const kFast = 2 / (fast + 1);
+  const kSlow = 2 / (slow + 1);
+  const kSig = 2 / (signal + 1);
+
+  let emaFast = closes[0];
+  let emaSlow = closes[0];
+  let emaDea = 0;
+
+  for (let i = 0; i < n; i++) {
+    if (i === 0) {
+      emaFast = closes[0];
+      emaSlow = closes[0];
+      emaDea = 0;
+    } else {
+      emaFast = closes[i] * kFast + emaFast * (1 - kFast);
+      emaSlow = closes[i] * kSlow + emaSlow * (1 - kSlow);
+      const curDif = emaFast - emaSlow;
+      emaDea = curDif * kSig + emaDea * (1 - kSig);
+    }
+    if (i >= slow - 1) {
+      const curDif = emaFast - emaSlow;
+      dif[i] = curDif;
+      dea[i] = emaDea;
+      hist[i] = 2 * (curDif - emaDea);
+    }
+  }
+  return { dif, dea, hist };
+}
+
+function findLatestByDate<T extends { date: string }>(sorted: T[], targetDate: string): T | null {
+  if (sorted.length === 0) return null;
+  let lo = 0;
+  let hi = sorted.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid].date <= targetDate) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? sorted[ans] : null;
+}
+
+export function calcQuantile(values: number[], q: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = (sorted.length - 1) * q;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+function calcRollingPercentileRank(
+  values: Array<number | null>,
+  windowSize: number,
+  minPeriods = 30,
+): Array<number | null> {
+  const out: Array<number | null> = new Array(values.length).fill(null);
+  for (let i = 0; i < values.length; i++) {
+    const cur = values[i];
+    if (cur === null || !Number.isFinite(cur)) continue;
+    const start = Math.max(0, i - windowSize + 1);
+    let count = 0;
+    let le = 0;
+    for (let j = start; j <= i; j++) {
+      const v = values[j];
+      if (v !== null && Number.isFinite(v)) {
+        count++;
+        if (v <= cur) le++;
+      }
+    }
+    if (count >= minPeriods) {
+      out[i] = le / count;
+    }
+  }
+  return out;
+}
+
 export function calcRollingTtmDividend(dateStr: string, dividends: DividendRecord[]): number {
   const targetMs = parseDateMs(dateStr);
   const windowStart = targetMs - 365 * DAY_MS;
@@ -64,6 +160,8 @@ export function enrichDailyBars(
   bars: DailyBar[],
   dividends: DividendRecord[],
   quote?: LiveQuote,
+  valuations: ValuationPoint[] = [],
+  bondYields: BondYieldPoint[] = [],
 ): EnrichedBar[] {
   const qfqCloses = bars.map((b) => b.close);
   const volumes = bars.map((b) => b.volume);
@@ -72,6 +170,66 @@ export function enrichDailyBars(
   const ma120s = calcSma(qfqCloses, 120);
   const volMa5s = calcSma(volumes, 5);
   const volMa20s = calcSma(volumes, 20);
+  const macd = calcMacd(qfqCloses);
+
+  const pbSeries: Array<number | null> = [];
+  const peSeries: Array<number | null> = [];
+  const dySeries: Array<number | null> = [];
+  const bondSeries: Array<number | null> = [];
+  const divTtmSeries: number[] = [];
+
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    let divTtm = calcRollingTtmDividend(b.time, dividends);
+    let dy = b.rawClose > 0 ? divTtm / b.rawClose : 0;
+
+    if (dividends.length === 0 && quote?.dyTtm !== null && quote?.dyTtm !== undefined && quote.dyTtm > 0) {
+      const approxDiv = quote.price * (quote.dyTtm / 100);
+      divTtm = approxDiv;
+      dy = b.rawClose > 0 ? approxDiv / b.rawClose : 0;
+    }
+    divTtmSeries.push(divTtm);
+    dySeries.push(dy > 0 ? dy : null);
+
+    // Valuation lookup (scale latest intraday bar if quote price moved beyond last valuation record)
+    const valPt = findLatestByDate(valuations, b.time);
+    let pb: number | null = valPt?.pb ?? null;
+    let peTtm: number | null = valPt?.peTtm ?? null;
+
+    if (i === bars.length - 1 && quote) {
+      if (quote.pb > 0) {
+        pb = quote.pb;
+      } else if (valPt?.pb && valPt.closePrice && valPt.closePrice > 0 && b.rawClose > 0) {
+        pb = valPt.pb * (b.rawClose / valPt.closePrice);
+      }
+      if (quote.peTtm > 0 && quote.peTtm < 500) {
+        peTtm = quote.peTtm;
+      } else if (valPt?.peTtm && valPt.closePrice && valPt.closePrice > 0 && b.rawClose > 0) {
+        peTtm = valPt.peTtm * (b.rawClose / valPt.closePrice);
+      }
+    } else if (valPt && valPt.date < b.time && valPt.closePrice && valPt.closePrice > 0 && b.rawClose > 0) {
+      // Scale forward if date gap exists
+      const ratio = b.rawClose / valPt.closePrice;
+      if (pb !== null) pb = pb * ratio;
+      if (peTtm !== null) peTtm = peTtm * ratio;
+    }
+
+    pbSeries.push(pb);
+    peSeries.push(peTtm);
+
+    const bondPt = findLatestByDate(bondYields, b.time);
+    bondSeries.push(bondPt ? bondPt.yield10y : null);
+  }
+
+  // Rolling historical percentiles (up to 750 trading days / ~3y; fall back smoothly once >= 40 bars)
+  // Prepend older valuation history before bar[0] so early daily bars ALSO have rich 3y PB context
+  const firstBarTime = bars[0]?.time ?? '';
+  const priorPbs = valuations
+    .filter((v) => v.date < firstBarTime && v.pb !== null)
+    .slice(-500)
+    .map((v) => v.pb);
+  const fullPbPct = calcRollingPercentileRank([...priorPbs, ...pbSeries], 750, 40).slice(priorPbs.length);
+  const dyPcts = calcRollingPercentileRank(dySeries, 750, 40);
 
   return bars.map((b, i) => {
     const ma60 = ma60s[i];
@@ -79,14 +237,21 @@ export function enrichDailyBars(
     const ma60Slope = ma60 !== null && prevMa60 !== null ? ma60 - prevMa60 : null;
     const isBearMa60 = ma60 !== null && ma60Slope !== null && b.close < ma60 && ma60Slope < 0;
 
-    let divTtm = calcRollingTtmDividend(b.time, dividends);
-    let dy = b.rawClose > 0 ? divTtm / b.rawClose : 0;
+    const dy = dySeries[i] ?? 0;
+    const pb = pbSeries[i];
+    const peTtm = peSeries[i];
+    const bondYield10y = bondSeries[i];
+    const dividendSpread = dy > 0 && bondYield10y !== null ? dy * 100 - bondYield10y : null;
 
-    // Fallback to live Tencent TTM DY if historical dividend table was unavailable
-    if (dividends.length === 0 && quote?.dyTtm !== null && quote?.dyTtm !== undefined && quote.dyTtm > 0) {
-      const approxDiv = quote.price * (quote.dyTtm / 100);
-      divTtm = approxDiv;
-      dy = b.rawClose > 0 ? approxDiv / b.rawClose : 0;
+    const pbPct = fullPbPct[i];
+    const dyPct = dyPcts[i];
+    let valTemp: number | null = null;
+    if (pbPct !== null && dyPct !== null) {
+      valTemp = (0.5 * pbPct + 0.5 * (1 - dyPct)) * 100;
+    } else if (dyPct !== null) {
+      valTemp = (1 - dyPct) * 100;
+    } else if (pbPct !== null) {
+      valTemp = pbPct * 100;
     }
 
     return {
@@ -96,10 +261,20 @@ export function enrichDailyBars(
       ma120: ma120s[i],
       ma60Slope,
       isBearMa60,
-      divTtm,
+      divTtm: divTtmSeries[i],
       dy,
       volMa5: volMa5s[i],
       volMa20: volMa20s[i],
+      pb,
+      peTtm,
+      bondYield10y,
+      dividendSpread,
+      pbPct,
+      dyPct,
+      valTemp,
+      macdDif: macd.dif[i],
+      macdDea: macd.dea[i],
+      macdHist: macd.hist[i],
     };
   });
 }
@@ -675,6 +850,8 @@ export function enrichWeeklyBars(
   weeklyBars: RawKlineBar[],
   dividends: DividendRecord[],
   quote?: LiveQuote,
+  valuations: ValuationPoint[] = [],
+  bondYields: BondYieldPoint[] = [],
 ): WeeklyEnrichedBar[] {
   const closes = weeklyBars.map((b) => b.close);
   const volumes = weeklyBars.map((b) => b.volume);
@@ -682,8 +859,15 @@ export function enrichWeeklyBars(
   const ma20s = calcSma(closes, 20);
   const ma60s = calcSma(closes, 60);
   const volMa5s = calcSma(volumes, 5);
+  const macd = calcMacd(closes);
 
-  return weeklyBars.map((b, i) => {
+  const pbSeries: Array<number | null> = [];
+  const peSeries: Array<number | null> = [];
+  const dySeries: Array<number | null> = [];
+  const bondSeries: Array<number | null> = [];
+
+  for (let i = 0; i < weeklyBars.length; i++) {
+    const b = weeklyBars[i];
     const barMs = parseDateMs(b.time);
     let futureDivs = 0;
     for (const d of dividends) {
@@ -699,6 +883,43 @@ export function enrichWeeklyBars(
     } else if (dividends.length === 0 && quote?.dyTtm && approxRawClose > 0) {
       dy = (quote.price * (quote.dyTtm / 100)) / approxRawClose;
     }
+    dySeries.push(dy);
+
+    const valPt = findLatestByDate(valuations, b.time);
+    let pb: number | null = valPt?.pb ?? null;
+    let peTtm: number | null = valPt?.peTtm ?? null;
+    if (i === weeklyBars.length - 1 && quote) {
+      if (quote.pb > 0) pb = quote.pb;
+      if (quote.peTtm > 0 && quote.peTtm < 500) peTtm = quote.peTtm;
+    }
+    pbSeries.push(pb);
+    peSeries.push(peTtm);
+
+    const bondPt = findLatestByDate(bondYields, b.time);
+    bondSeries.push(bondPt ? bondPt.yield10y : null);
+  }
+
+  // Rolling 150-week (~3y) percentile ranks
+  const pbPcts = calcRollingPercentileRank(pbSeries, 150, 20);
+  const dyPcts = calcRollingPercentileRank(dySeries, 150, 20);
+
+  return weeklyBars.map((b, i) => {
+    const dy = dySeries[i];
+    const pb = pbSeries[i];
+    const peTtm = peSeries[i];
+    const bondYield10y = bondSeries[i];
+    const dividendSpread = dy !== null && dy > 0 && bondYield10y !== null ? dy * 100 - bondYield10y : null;
+
+    const pbPct = pbPcts[i];
+    const dyPct = dyPcts[i];
+    let valTemp: number | null = null;
+    if (pbPct !== null && dyPct !== null) {
+      valTemp = (0.5 * pbPct + 0.5 * (1 - dyPct)) * 100;
+    } else if (dyPct !== null) {
+      valTemp = (1 - dyPct) * 100;
+    } else if (pbPct !== null) {
+      valTemp = pbPct * 100;
+    }
 
     return {
       ...b,
@@ -707,6 +928,16 @@ export function enrichWeeklyBars(
       ma60: ma60s[i],
       dy,
       volMa5: volMa5s[i],
+      pb,
+      peTtm,
+      bondYield10y,
+      dividendSpread,
+      pbPct,
+      dyPct,
+      valTemp,
+      macdDif: macd.dif[i],
+      macdDea: macd.dea[i],
+      macdHist: macd.hist[i],
     };
   });
 }
@@ -762,8 +993,20 @@ export function analyzeStock(
   stockCount: number,
   session?: { isBeforeTailConfirm?: boolean; todayCst?: string },
 ): StockAnalysis {
-  const dailyBars = enrichDailyBars(bundle.dailyBars, bundle.dividends, bundle.quote);
-  const weeklyBars = enrichWeeklyBars(bundle.weeklyBars, bundle.dividends, bundle.quote);
+  const dailyBars = enrichDailyBars(
+    bundle.dailyBars,
+    bundle.dividends,
+    bundle.quote,
+    bundle.valuations,
+    bundle.bondYields,
+  );
+  const weeklyBars = enrichWeeklyBars(
+    bundle.weeklyBars,
+    bundle.dividends,
+    bundle.quote,
+    bundle.valuations,
+    bundle.bondYields,
+  );
   const { markers: dailyMarkers, stats } = simulateS5ProR4(
     dailyBars,
     position,

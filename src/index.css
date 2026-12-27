@@ -732,7 +732,97 @@ body {
 .chart-canvas-wrap {
   position: relative;
   width: 100%;
-  height: 540px;
+  height: 550px;
+}
+
+.chart-canvas-wrap.compact {
+  height: 440px;
+}
+
+.subchart-footer {
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.subchart-tabbar {
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.subchart-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.subchart-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.14s ease;
+}
+
+.subchart-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.subchart-tab.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.subchart-tab-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.subchart-tab.active .subchart-tab-val {
+  color: var(--r4-buy-color);
+  font-weight: 600;
+}
+
+.subchart-meta {
+  padding: 6px 14px 9px;
+  border-top: 1px dashed var(--border-hairline);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.subchart-empty-banner {
+  padding: 7px 14px;
+  background: var(--r4-sell-bg);
+  color: var(--r4-sell-color);
+  border-top: 1px solid var(--r4-sell-border);
+  font-size: 12px;
 }
 
 .pane-labels {

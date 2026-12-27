@@ -59,6 +59,20 @@ export interface DividendRecord {
   planText?: string;
 }
 
+export interface ValuationPoint {
+  date: string; // YYYY-MM-DD
+  pb: number | null;
+  peTtm: number | null;
+  closePrice: number | null;
+}
+
+export interface BondYieldPoint {
+  date: string; // YYYY-MM-DD
+  yield10y: number; // percentage, e.g. 1.5497
+}
+
+export type SubChartTab = 'dy' | 'pb' | 'spread' | 'val_temp' | 'pe' | 'macd';
+
 export interface LiveQuote {
   code: string;
   market: MarketPrefix;
@@ -97,6 +111,8 @@ export interface StockMarketBundle {
   dailyBars: DailyBar[];
   weeklyBars: RawKlineBar[];
   dividends: DividendRecord[];
+  valuations: ValuationPoint[];
+  bondYields: BondYieldPoint[];
   fetchedAt: number;
 }
 
@@ -117,6 +133,16 @@ export interface EnrichedBar extends DailyBar {
   dy: number; // decimal, e.g. 0.0497
   volMa5: number | null;
   volMa20: number | null;
+  pb: number | null;
+  peTtm: number | null;
+  bondYield10y: number | null; // percentage, e.g. 1.55
+  dividendSpread: number | null; // percentage points: dy*100 - bondYield10y
+  pbPct: number | null; // 0..1 historical percentile
+  dyPct: number | null; // 0..1 historical percentile
+  valTemp: number | null; // 0..100 composite valuation temperature (lower = cheaper)
+  macdDif: number | null;
+  macdDea: number | null;
+  macdHist: number | null;
 }
 
 export interface WeeklyEnrichedBar extends RawKlineBar {
@@ -125,6 +151,16 @@ export interface WeeklyEnrichedBar extends RawKlineBar {
   ma60: number | null;
   dy: number | null;
   volMa5: number | null;
+  pb: number | null;
+  peTtm: number | null;
+  bondYield10y: number | null;
+  dividendSpread: number | null;
+  pbPct: number | null;
+  dyPct: number | null;
+  valTemp: number | null;
+  macdDif: number | null;
+  macdDea: number | null;
+  macdHist: number | null;
 }
 
 export type SignalKind = 'B_S5' | 'S_S5' | 'B_R4' | 'S_R4';

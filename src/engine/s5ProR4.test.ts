@@ -275,4 +275,36 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(planCutDiv.r4Action.action).toBe('sell_base');
     expect(planCutDiv.dividendNotice?.type).toBe('ex_day');
   });
+
+  it('computes PB, PE, 10Y dividend-bond spread, composite valuation temperature, and MACD accurately', () => {
+    const prices = Array.from({ length: 80 }, (_, i) => 45 + (i % 15) * 0.8);
+    const rawBars = makeDailySeries(prices, '2025-01-02');
+    const divs: DividendRecord[] = [{ exDate: '2024-09-10', cashPerShare: 2.5 }];
+    const valuations = rawBars.map((b, i) => ({
+      date: b.time,
+      pb: 0.7 + (i % 15) * 0.03,
+      peTtm: 8.0 + (i % 15) * 0.3,
+      closePrice: b.rawClose,
+    }));
+    const bondYields = rawBars.map((b) => ({
+      date: b.time,
+      yield10y: 1.55,
+    }));
+
+    const enriched = enrichDailyBars(rawBars, divs, undefined, valuations, bondYields);
+    const last = enriched[enriched.length - 1];
+
+    expect(last.pb).toBeCloseTo(valuations[valuations.length - 1].pb, 4);
+    expect(last.peTtm).toBeCloseTo(valuations[valuations.length - 1].peTtm, 4);
+    expect(last.bondYield10y).toBeCloseTo(1.55, 2);
+    expect(last.dividendSpread).toBeCloseTo(last.dy * 100 - 1.55, 3);
+    expect(last.pbPct).not.toBeNull();
+    expect(last.dyPct).not.toBeNull();
+    expect(last.valTemp).not.toBeNull();
+    expect(last.valTemp!).toBeGreaterThanOrEqual(0);
+    expect(last.valTemp!).toBeLessThanOrEqual(100);
+    expect(last.macdDif).not.toBeNull();
+    expect(last.macdDea).not.toBeNull();
+    expect(last.macdHist).not.toBeNull();
+  });
 });

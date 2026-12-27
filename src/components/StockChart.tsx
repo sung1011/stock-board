@@ -12,10 +12,12 @@ import {
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
+import { calcQuantile } from '../engine/s5ProR4';
 import type {
   PriceMode,
   SignalMarker,
   StockAnalysis,
+  SubChartTab,
   Timeframe,
 } from '../types/stock';
 
@@ -32,7 +34,7 @@ interface StockChartProps {
 
 type RangePreset = '3M' | '6M' | '1Y' | 'ALL';
 
-interface HoveredInfo {
+interface UnifiedBar {
   time: string;
   open: number;
   high: number;
@@ -40,12 +42,35 @@ interface HoveredInfo {
   close: number;
   prevClose: number | null;
   volume: number;
+  volMa5: number | null;
   ma1: number | null;
   ma2: number | null;
   ma3: number | null;
-  dy: number | null;
+  dy: number | null; // percentage e.g. 4.97
+  pb: number | null;
+  peTtm: number | null;
+  bondYield10y: number | null;
+  dividendSpread: number | null;
+  pbPct: number | null;
+  dyPct: number | null;
+  valTemp: number | null;
+  macdDif: number | null;
+  macdDea: number | null;
+  macdHist: number | null;
+}
+
+interface HoveredInfo extends UnifiedBar {
   markers: SignalMarker[];
 }
+
+const SUB_TABS: Array<{ id: SubChartTab; label: string }> = [
+  { id: 'dy', label: '股息率' },
+  { id: 'pb', label: 'PB' },
+  { id: 'spread', label: '股债利差' },
+  { id: 'val_temp', label: '估值温度' },
+  { id: 'pe', label: 'PE' },
+  { id: 'macd', label: 'MACD' },
+];
 
 function fmtVolWan(lots: number): string {
   if (lots >= 10000) return `${(lots / 10000).toFixed(2)}万手`;
@@ -68,7 +93,8 @@ export function StockChart({
   const [showMA, setShowMA] = useState(true);
   const [showOrderLines, setShowOrderLines] = useState(true);
   const [showSignals, setShowSignals] = useState(true);
-  const [showDyPane, setShowDyPane] = useState(true);
+  const [subTab, setSubTab] = useState<SubChartTab>('dy');
+  const [subCollapsed, setSubCollapsed] = useState(false);
   const [rangePreset, setRangePreset] = useState<RangePreset>('6M');
   const [hovered, setHovered] = useState<HoveredInfo | null>(null);
 
@@ -86,7 +112,7 @@ export function StockChart({
     return map;
   }, [activeMarkers]);
 
-  const seriesBars = useMemo(() => {
+  const seriesBars: UnifiedBar[] = useMemo(() => {
     if (timeframe === 'daily') {
       const useRaw = priceMode === 'raw';
       return analysis.dailyBars.map((b, idx) => {
@@ -105,6 +131,16 @@ export function StockChart({
           ma2: b.ma60 !== null ? b.ma60 + offset : null,
           ma3: b.ma120 !== null ? b.ma120 + offset : null,
           dy: b.dy > 0 ? b.dy * 100 : null,
+          pb: b.pb,
+          peTtm: b.peTtm,
+          bondYield10y: b.bondYield10y,
+          dividendSpread: b.dividendSpread,
+          pbPct: b.pbPct,
+          dyPct: b.dyPct,
+          valTemp: b.valTemp,
+          macdDif: b.macdDif,
+          macdDea: b.macdDea,
+          macdHist: b.macdHist,
         };
       });
     }
@@ -120,28 +156,64 @@ export function StockChart({
       ma1: b.ma5,
       ma2: b.ma20,
       ma3: b.ma60,
-      dy: b.dy !== null ? b.dy * 100 : null,
+      dy: b.dy !== null && b.dy > 0 ? b.dy * 100 : null,
+      pb: b.pb,
+      peTtm: b.peTtm,
+      bondYield10y: b.bondYield10y,
+      dividendSpread: b.dividendSpread,
+      pbPct: b.pbPct,
+      dyPct: b.dyPct,
+      valTemp: b.valTemp,
+      macdDif: b.macdDif,
+      macdDea: b.macdDea,
+      macdHist: b.macdHist,
     }));
   }, [analysis.dailyBars, analysis.weeklyBars, timeframe, priceMode]);
+
+  const quantiles = useMemo(() => {
+    const pbs = seriesBars.map((b) => b.pb).filter((v): v is number => v !== null && v > 0);
+    const pes = seriesBars.map((b) => b.peTtm).filter((v): v is number => v !== null && v > 0);
+    const spreads = seriesBars.map((b) => b.dividendSpread).filter((v): v is number => v !== null);
+    return {
+      pb20: calcQuantile(pbs, 0.2),
+      pb50: calcQuantile(pbs, 0.5),
+      pb80: calcQuantile(pbs, 0.8),
+      pbMin: pbs.length > 0 ? Math.min(...pbs) : null,
+      pbMax: pbs.length > 0 ? Math.max(...pbs) : null,
+      pe20: calcQuantile(pes, 0.2),
+      pe50: calcQuantile(pes, 0.5),
+      pe80: calcQuantile(pes, 0.8),
+      spread50: calcQuantile(spreads, 0.5),
+    };
+  }, [seriesBars]);
+
+  const hasSubData = useMemo(() => {
+    switch (subTab) {
+      case 'dy':
+        return seriesBars.some((b) => b.dy !== null && b.dy > 0);
+      case 'pb':
+        return seriesBars.some((b) => b.pb !== null && b.pb > 0);
+      case 'spread':
+        return seriesBars.some((b) => b.dividendSpread !== null);
+      case 'val_temp':
+        return seriesBars.some((b) => b.valTemp !== null);
+      case 'pe':
+        return seriesBars.some((b) => b.peTtm !== null && b.peTtm > 0);
+      case 'macd':
+        return seriesBars.some((b) => b.macdDif !== null);
+    }
+  }, [seriesBars, subTab]);
 
   const latestInfo: HoveredInfo | null = useMemo(() => {
     if (seriesBars.length === 0) return null;
     const last = seriesBars[seriesBars.length - 1];
     return {
-      time: last.time,
-      open: last.open,
-      high: last.high,
-      low: last.low,
-      close: last.close,
-      prevClose: last.prevClose,
-      volume: last.volume,
-      ma1: last.ma1,
-      ma2: last.ma2,
-      ma3: last.ma3,
-      dy: last.dy,
+      ...last,
       markers: markersByDate.get(last.time) ?? [],
     };
   }, [seriesBars, markersByDate]);
+
+  const showPane2 = !subCollapsed && hasSubData;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -157,6 +229,7 @@ export function StockChart({
     const gridColor = isDark ? '#1f2631' : '#eef1f5';
     const borderColor = isDark ? '#2b3442' : '#dde3ea';
     const textColor = isDark ? '#9aa6b8' : '#475569';
+    const mutedLine = isDark ? '#94a3b8' : '#64748b';
 
     const chart = createChart(el, {
       width: el.clientWidth,
@@ -228,7 +301,7 @@ export function StockChart({
       const maConfigs = [
         { key: 'ma1' as const, color: '#d97706', width: 1 as const },
         { key: 'ma2' as const, color: '#2563eb', width: (analysis.orderPlan.isBearMa60 ? 2 : 1) as 1 | 2 },
-        { key: 'ma3' as const, color: isDark ? '#94a3b8' : '#64748b', width: 1 as const },
+        { key: 'ma3' as const, color: mutedLine, width: 1 as const },
       ];
       for (const cfg of maConfigs) {
         const line = chart.addSeries(
@@ -349,13 +422,11 @@ export function StockChart({
     }
 
     // Pane 1: Volume Histogram + 5-bar Volume MA
+    const volFormatter = (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : `${Math.round(v)}`);
     const volSeries = chart.addSeries(
       HistogramSeries,
       {
-        priceFormat: {
-          type: 'custom',
-          formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : `${Math.round(v)}`),
-        },
+        priceFormat: { type: 'custom', formatter: volFormatter },
         priceLineVisible: false,
         lastValueVisible: false,
       },
@@ -381,10 +452,7 @@ export function StockChart({
       {
         color: '#d97706',
         lineWidth: 1,
-        priceFormat: {
-          type: 'custom',
-          formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : `${Math.round(v)}`),
-        },
+        priceFormat: { type: 'custom', formatter: volFormatter },
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
@@ -397,57 +465,317 @@ export function StockChart({
         .map((b) => ({ time: b.time as Time, value: b.volMa5 as number })),
     );
 
-    // Pane 2: TTM Dividend Yield % + R4 Threshold Bands
-    const hasDyData = seriesBars.some((b) => b.dy !== null && b.dy > 0);
-    if (showDyPane && hasDyData) {
-      const dySeries = chart.addSeries(
-        LineSeries,
-        {
-          color: r4BuyColor,
-          lineWidth: 2,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          priceFormat: {
-            type: 'custom',
-            formatter: (v: number) => `${v.toFixed(2)}%`,
+    // Pane 2: Switchable Dividend / Valuation / Technical Sub-Chart
+    if (showPane2) {
+      if (subTab === 'dy') {
+        const dySeries = chart.addSeries(
+          LineSeries,
+          {
+            color: r4BuyColor,
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: { type: 'custom', formatter: (v: number) => `${v.toFixed(2)}%` },
           },
-        },
-        2,
-      );
-      dySeries.setData(
-        seriesBars
-          .filter((b) => b.dy !== null)
-          .map((b) => ({ time: b.time as Time, value: b.dy as number })),
-      );
-      dySeries.createPriceLine({
-        price: 5.0,
-        color: r4BuyColor,
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
-        title: 'R4 加底仓 5.0%',
-      });
-      dySeries.createPriceLine({
-        price: 4.0,
-        color: isDark ? '#94a3b8' : '#64748b',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: false,
-        title: 'L3/L4 门控 4.0%',
-      });
-      dySeries.createPriceLine({
-        price: 3.2,
-        color: r4SellColor,
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
-        title: 'R4 减底仓 3.2%',
-      });
+          2,
+        );
+        dySeries.setData(
+          seriesBars
+            .filter((b) => b.dy !== null)
+            .map((b) => ({ time: b.time as Time, value: b.dy as number })),
+        );
+        dySeries.createPriceLine({
+          price: 5.0,
+          color: r4BuyColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: 'R4 加底仓 5.0%',
+        });
+        dySeries.createPriceLine({
+          price: 4.0,
+          color: mutedLine,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: 'L3/L4 门控 4.0%',
+        });
+        dySeries.createPriceLine({
+          price: 3.2,
+          color: r4SellColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: 'R4 减底仓 3.2%',
+        });
+      } else if (subTab === 'pb') {
+        const pbSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: sellColor,
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(2) },
+          },
+          2,
+        );
+        pbSeries.setData(
+          seriesBars
+            .filter((b) => b.pb !== null)
+            .map((b) => ({ time: b.time as Time, value: b.pb as number })),
+        );
+        if (quantiles.pb20 !== null) {
+          pbSeries.createPriceLine({
+            price: quantiles.pb20,
+            color: r4BuyColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: `20%低估 ${quantiles.pb20.toFixed(2)}`,
+          });
+        }
+        if (quantiles.pb50 !== null) {
+          pbSeries.createPriceLine({
+            price: quantiles.pb50,
+            color: mutedLine,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: `中位 ${quantiles.pb50.toFixed(2)}`,
+          });
+        }
+        if (quantiles.pb80 !== null) {
+          pbSeries.createPriceLine({
+            price: quantiles.pb80,
+            color: r4SellColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: `80%偏贵 ${quantiles.pb80.toFixed(2)}`,
+          });
+        }
+        if (
+          quantiles.pbMin !== null &&
+          quantiles.pbMax !== null &&
+          quantiles.pbMin < 1.0 &&
+          quantiles.pbMax > 1.0
+        ) {
+          pbSeries.createPriceLine({
+            price: 1.0,
+            color: buyColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.SparseDotted,
+            axisLabelVisible: false,
+            title: 'PB=1.0 破净线',
+          });
+        }
+      } else if (subTab === 'spread') {
+        const spreadSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: r4BuyColor,
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: {
+              type: 'custom',
+              formatter: (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`,
+            },
+          },
+          2,
+        );
+        spreadSeries.setData(
+          seriesBars
+            .filter((b) => b.dividendSpread !== null)
+            .map((b) => ({ time: b.time as Time, value: b.dividendSpread as number })),
+        );
+        const bondSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: mutedLine,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+            priceFormat: { type: 'custom', formatter: (v: number) => `${v.toFixed(2)}%` },
+          },
+          2,
+        );
+        bondSeries.setData(
+          seriesBars
+            .filter((b) => b.bondYield10y !== null)
+            .map((b) => ({ time: b.time as Time, value: b.bondYield10y as number })),
+        );
+        spreadSeries.createPriceLine({
+          price: 3.0,
+          color: r4BuyColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '+3.0% 黄金性价比',
+        });
+        spreadSeries.createPriceLine({
+          price: 2.0,
+          color: r4SellColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: '+2.0% 红利基准线',
+        });
+      } else if (subTab === 'val_temp') {
+        const tempSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: '#d97706',
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: { type: 'custom', formatter: (v: number) => `${v.toFixed(0)}°` },
+          },
+          2,
+        );
+        tempSeries.setData(
+          seriesBars
+            .filter((b) => b.valTemp !== null)
+            .map((b) => ({ time: b.time as Time, value: b.valTemp as number })),
+        );
+        tempSeries.createPriceLine({
+          price: 25,
+          color: r4BuyColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '25° 低估便宜区',
+        });
+        tempSeries.createPriceLine({
+          price: 50,
+          color: mutedLine,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: '50° 中枢',
+        });
+        tempSeries.createPriceLine({
+          price: 75,
+          color: r4SellColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '75° 偏贵警惕区',
+        });
+      } else if (subTab === 'pe') {
+        const peSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: sellColor,
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(1) },
+          },
+          2,
+        );
+        peSeries.setData(
+          seriesBars
+            .filter((b) => b.peTtm !== null)
+            .map((b) => ({ time: b.time as Time, value: b.peTtm as number })),
+        );
+        if (quantiles.pe20 !== null) {
+          peSeries.createPriceLine({
+            price: quantiles.pe20,
+            color: r4BuyColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: `20%低估 ${quantiles.pe20.toFixed(1)}`,
+          });
+        }
+        if (quantiles.pe50 !== null) {
+          peSeries.createPriceLine({
+            price: quantiles.pe50,
+            color: mutedLine,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: `中位 ${quantiles.pe50.toFixed(1)}`,
+          });
+        }
+        if (quantiles.pe80 !== null) {
+          peSeries.createPriceLine({
+            price: quantiles.pe80,
+            color: r4SellColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: `80%偏贵 ${quantiles.pe80.toFixed(1)}`,
+          });
+        }
+      } else if (subTab === 'macd') {
+        const histSeries = chart.addSeries(
+          HistogramSeries,
+          {
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(2) },
+          },
+          2,
+        );
+        histSeries.setData(
+          seriesBars
+            .filter((b) => b.macdHist !== null)
+            .map((b) => ({
+              time: b.time as Time,
+              value: b.macdHist as number,
+              color:
+                (b.macdHist as number) >= 0
+                  ? isDark
+                    ? 'rgba(242, 92, 84, 0.72)'
+                    : 'rgba(214, 54, 56, 0.65)'
+                  : isDark
+                    ? 'rgba(52, 179, 122, 0.72)'
+                    : 'rgba(21, 128, 61, 0.65)',
+            })),
+        );
+        const difSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: '#d97706',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(2) },
+          },
+          2,
+        );
+        difSeries.setData(
+          seriesBars
+            .filter((b) => b.macdDif !== null)
+            .map((b) => ({ time: b.time as Time, value: b.macdDif as number })),
+        );
+        const deaSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: sellColor,
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(2) },
+          },
+          2,
+        );
+        deaSeries.setData(
+          seriesBars
+            .filter((b) => b.macdDea !== null)
+            .map((b) => ({ time: b.time as Time, value: b.macdDea as number })),
+        );
+      }
 
       const panes = chart.panes();
-      if (panes[0]) panes[0].setStretchFactor(0.58);
-      if (panes[1]) panes[1].setStretchFactor(0.2);
-      if (panes[2]) panes[2].setStretchFactor(0.22);
+      if (panes[0]) panes[0].setStretchFactor(0.57);
+      if (panes[1]) panes[1].setStretchFactor(0.19);
+      if (panes[2]) panes[2].setStretchFactor(0.24);
     } else {
       const panes = chart.panes();
       if (panes[0]) panes[0].setStretchFactor(0.75);
@@ -480,17 +808,7 @@ export function StockChart({
         return;
       }
       setHovered({
-        time: b.time,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        prevClose: b.prevClose,
-        volume: b.volume,
-        ma1: b.ma1,
-        ma2: b.ma2,
-        ma3: b.ma3,
-        dy: b.dy,
+        ...b,
         markers: markersByDate.get(b.time) ?? [],
       });
     });
@@ -514,6 +832,7 @@ export function StockChart({
     seriesBars,
     activeMarkers,
     markersByDate,
+    quantiles,
     analysis.orderPlan,
     analysis.position,
     timeframe,
@@ -521,7 +840,8 @@ export function StockChart({
     showMA,
     showOrderLines,
     showSignals,
-    showDyPane,
+    showPane2,
+    subTab,
     rangePreset,
   ]);
 
@@ -547,6 +867,60 @@ export function StockChart({
 
   const maLabels = timeframe === 'daily' ? ['MA20', 'MA60', 'MA120'] : ['MA5', 'MA20', 'MA60'];
   const activeCallout = info?.markers[0] ?? null;
+
+  // Compact badge values for each bottom tab using latest bar
+  const getTabBadge = (tab: SubChartTab): string | null => {
+    if (!latestInfo) return null;
+    switch (tab) {
+      case 'dy':
+        return latestInfo.dy !== null ? `${latestInfo.dy.toFixed(2)}%` : null;
+      case 'pb':
+        return latestInfo.pb !== null ? latestInfo.pb.toFixed(2) : null;
+      case 'spread':
+        return latestInfo.dividendSpread !== null
+          ? `${latestInfo.dividendSpread >= 0 ? '+' : ''}${latestInfo.dividendSpread.toFixed(2)}%`
+          : null;
+      case 'val_temp':
+        return latestInfo.valTemp !== null ? `${latestInfo.valTemp.toFixed(0)}°` : null;
+      case 'pe':
+        return latestInfo.peTtm !== null ? latestInfo.peTtm.toFixed(1) : null;
+      case 'macd':
+        return latestInfo.macdHist !== null
+          ? `${latestInfo.macdHist >= 0 ? '+' : ''}${latestInfo.macdHist.toFixed(2)}`
+          : null;
+    }
+  };
+
+  // Bottom readout summary for active sub-chart
+  const subMetaText = useMemo(() => {
+    if (!info) return '';
+    switch (subTab) {
+      case 'dy':
+        return info.dy !== null
+          ? `TTM股息率 ${info.dy.toFixed(2)}%${info.dyPct !== null ? ` · 近3年分位 ${(info.dyPct * 100).toFixed(1)}%` : ''} · R4 阈值：≥5.0% 加底仓 / 4.0% 深层门控 / <3.2% 减底仓`
+          : '暂无历史股息率数据';
+      case 'pb':
+        return info.pb !== null
+          ? `市净率 PB ${info.pb.toFixed(2)}${info.pbPct !== null ? ` · 近3年分位 ${(info.pbPct * 100).toFixed(1)}%` : ''}${quantiles.pb20 !== null && quantiles.pb50 !== null && quantiles.pb80 !== null ? ` · 20%/50%/80%分位线: ${quantiles.pb20.toFixed(2)} / ${quantiles.pb50.toFixed(2)} / ${quantiles.pb80.toFixed(2)}` : ''}`
+          : '该标的暂无历史 PB 数据';
+      case 'spread':
+        return info.dividendSpread !== null
+          ? `红利股债利差 ${info.dividendSpread >= 0 ? '+' : ''}${info.dividendSpread.toFixed(2)}%（股息率 ${info.dy?.toFixed(2) ?? '--'}% − 中国10年国债 ${info.bondYield10y?.toFixed(2) ?? '--'}%）· 灰虚线为10Y国债收益率，利差越高类债性价比越强`
+          : '暂无股债利差数据';
+      case 'val_temp':
+        return info.valTemp !== null
+          ? `综合估值温度 ${info.valTemp.toFixed(1)}°（50% PB分位${info.pbPct !== null ? ` ${(info.pbPct * 100).toFixed(1)}%` : ''} + 50% 反向股息率分位${info.dyPct !== null ? ` ${((1 - info.dyPct) * 100).toFixed(1)}%` : ''}）· <25° 极便宜 / >75° 偏贵`
+          : '数据窗口不足，暂无法计算综合估值温度';
+      case 'pe':
+        return info.peTtm !== null
+          ? `滚动市盈率 PE-TTM ${info.peTtm.toFixed(1)}${quantiles.pe20 !== null && quantiles.pe50 !== null && quantiles.pe80 !== null ? ` · 20%/50%/80%分位线: ${quantiles.pe20.toFixed(1)} / ${quantiles.pe50.toFixed(1)} / ${quantiles.pe80.toFixed(1)}` : ''}`
+          : '该标的暂无历史 PE-TTM 数据';
+      case 'macd':
+        return info.macdDif !== null && info.macdDea !== null && info.macdHist !== null
+          ? `MACD(12,26,9) · DIF ${info.macdDif.toFixed(2)} · DEA ${info.macdDea.toFixed(2)} · 柱 ${info.macdHist >= 0 ? '+' : ''}${info.macdHist.toFixed(2)}（可辅助确认 S5-Pro 深坑底背离）`
+          : 'MACD 计算中';
+    }
+  }, [info, subTab, quantiles]);
 
   return (
     <div className="panel">
@@ -632,18 +1006,10 @@ export function StockChart({
           >
             历史 B/S 点位
           </button>
-          <button
-            id="toggle-dy-pane"
-            type="button"
-            className={`toggle-chip ${showDyPane ? 'active' : ''}`}
-            onClick={() => setShowDyPane((v) => !v)}
-          >
-            股息率副图 (R4)
-          </button>
         </div>
       </div>
 
-      {/* Live Crosshair OHLCV + MA + DY Legend */}
+      {/* Live Crosshair OHLCV + MA + Active Sub-Indicator Legend */}
       <div className="legend-bar mono">
         {info ? (
           <>
@@ -672,9 +1038,38 @@ export function StockChart({
                 </span>
               </>
             )}
-            {info.dy !== null && (
+            {subTab === 'dy' && info.dy !== null && (
               <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
                 TTM股息率 {info.dy.toFixed(2)}%
+              </span>
+            )}
+            {subTab === 'pb' && info.pb !== null && (
+              <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
+                PB {info.pb.toFixed(2)}
+                {info.pbPct !== null ? ` (分位 ${(info.pbPct * 100).toFixed(0)}%)` : ''}
+              </span>
+            )}
+            {subTab === 'spread' && info.dividendSpread !== null && (
+              <span style={{ color: 'var(--r4-buy-color)', fontWeight: 600 }}>
+                股债利差 {info.dividendSpread >= 0 ? '+' : ''}
+                {info.dividendSpread.toFixed(2)}% (10Y国债 {info.bondYield10y?.toFixed(2)}%)
+              </span>
+            )}
+            {subTab === 'val_temp' && info.valTemp !== null && (
+              <span style={{ color: '#d97706', fontWeight: 600 }}>
+                估值温度 {info.valTemp.toFixed(1)}°
+              </span>
+            )}
+            {subTab === 'pe' && info.peTtm !== null && (
+              <span style={{ color: 'var(--sell-color)', fontWeight: 600 }}>
+                PE-TTM {info.peTtm.toFixed(1)}
+              </span>
+            )}
+            {subTab === 'macd' && info.macdDif !== null && info.macdDea !== null && info.macdHist !== null && (
+              <span style={{ color: '#d97706', fontWeight: 600 }}>
+                DIF {info.macdDif.toFixed(2)} · DEA {info.macdDea.toFixed(2)} · MACD{' '}
+                {info.macdHist >= 0 ? '+' : ''}
+                {info.macdHist.toFixed(2)}
               </span>
             )}
           </>
@@ -704,8 +1099,60 @@ export function StockChart({
       )}
 
       {/* Multi-pane Lightweight Chart Canvas */}
-      <div className="chart-canvas-wrap">
+      <div className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}>
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      </div>
+
+      {/* Graceful notice when a stock/ETF lacks data for the selected valuation tab */}
+      {!subCollapsed && !hasSubData && (
+        <div className="subchart-empty-banner">
+          当前标的暂无「{SUB_TABS.find((t) => t.id === subTab)?.label}」历史数据（如 ETF 或次新股），可点击下方页签切换至 MACD 或其他指标。
+        </div>
+      )}
+
+      {/* Bottom Sub-Chart Indicator Tab Strip (放在副图下方) */}
+      <div className="subchart-footer">
+        <div className="subchart-tabbar">
+          <div className="subchart-tabs" role="tablist" aria-label="副图指标页签">
+            {SUB_TABS.map((tab) => {
+              const badgeVal = getTabBadge(tab.id);
+              const isActive = !subCollapsed && subTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`subtab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`subchart-tab ${isActive ? 'active' : ''}`}
+                  onClick={() => {
+                    setSubTab(tab.id);
+                    setSubCollapsed(false);
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {badgeVal && <span className="subchart-tab-val">{badgeVal}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            id="btn-toggle-subchart"
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setSubCollapsed((v) => !v)}
+            title={subCollapsed ? '展开副图面板' : '收起副图面板'}
+          >
+            {subCollapsed ? '展开' : '收起'}
+          </button>
+        </div>
+
+        {!subCollapsed && subMetaText && (
+          <div className="subchart-meta mono">
+            <span>{subMetaText}</span>
+          </div>
+        )}
       </div>
     </div>
   );
