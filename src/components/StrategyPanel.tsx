@@ -156,8 +156,18 @@ export function StrategyPanel({
               </div>
             </div>
           ) : (
-            <div className="diag-box" style={{ color: 'var(--text-muted)' }}>
-              当前机动 T 仓空仓，无需挂止盈卖单。
+            <div id="strategy-sell-preview" className="diag-box" style={{ color: 'var(--text-muted)' }}>
+              {orderPlan.previewSellPrice !== null && orderPlan.nextBuy ? (
+                <>
+                  当前机动 T 仓空仓，无需挂实盘卖单；若 B-L1 ({orderPlan.nextBuy.price.toFixed(2)}) 成交，预估{' '}
+                  <strong className="mono" style={{ color: 'var(--sell-color)' }}>
+                    +{(orderPlan.previewSellTpRate * 100).toFixed(0)}% 止盈价 {orderPlan.previewSellPrice.toFixed(2)} 元
+                  </strong>
+                  。
+                </>
+              ) : (
+                '当前机动 T 仓空仓，无需挂止盈卖单。'
+              )}
             </div>
           )}
 
@@ -228,6 +238,49 @@ export function StrategyPanel({
               <span>7%</span>
             </div>
           </div>
+
+          {(orderPlan.r4SellPrice !== null || orderPlan.r4BuyPrice !== null) && (
+            <div id="r4-price-anchors" className="r4-price-anchors mono">
+              <div className="r4-anchor-chip sell">
+                <span className="r4-anchor-label">R4 减仓价 (DY&lt;3.2%)</span>
+                <span className="r4-anchor-val" style={{ color: 'var(--r4-sell-color)' }}>
+                  {orderPlan.r4SellPrice !== null ? (
+                    <>
+                      {orderPlan.r4SellPrice.toFixed(2)} 元
+                      {orderPlan.lastPrice > 0 && (
+                        <span style={{ fontWeight: 500, fontSize: 11, marginLeft: 4 }}>
+                          {orderPlan.r4SellPrice > orderPlan.lastPrice
+                            ? `+${(((orderPlan.r4SellPrice - orderPlan.lastPrice) / orderPlan.lastPrice) * 100).toFixed(1)}%`
+                            : '已触发'}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    '--'
+                  )}
+                </span>
+              </div>
+              <div className="r4-anchor-chip buy">
+                <span className="r4-anchor-label">R4 黄金坑价 (DY≥5.0%)</span>
+                <span className="r4-anchor-val" style={{ color: 'var(--r4-buy-color)' }}>
+                  {orderPlan.r4BuyPrice !== null ? (
+                    <>
+                      {orderPlan.r4BuyPrice.toFixed(2)} 元
+                      {orderPlan.lastPrice > 0 && (
+                        <span style={{ fontWeight: 500, fontSize: 11, marginLeft: 4 }}>
+                          {orderPlan.r4BuyPrice < orderPlan.lastPrice
+                            ? `${(((orderPlan.r4BuyPrice - orderPlan.lastPrice) / orderPlan.lastPrice) * 100).toFixed(1)}%`
+                            : '已触发'}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    '--'
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* R4-Reserve Rescue Bullet Audit */}
           <div

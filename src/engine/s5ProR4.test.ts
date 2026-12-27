@@ -543,4 +543,62 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(report).toContain('在途救命子弹预留');
     expect(report).toContain('L3+L4');
   });
+
+  it('computes flat previewSellPrice (L1 × (1 + tpShallow)) and macro R4 buy/sell price anchors', () => {
+    const rawDaily = makeDailySeries(Array.from({ length: 130 }, () => 54.93), '2026-08-01');
+    const divs: DividendRecord[] = [
+      { exDate: '2026-06-10', cashPerShare: 1.75 },
+      { exDate: '2026-10-20', cashPerShare: 0.98 },
+    ]; // clean annual = 2.73
+    const bars = enrichDailyBars(rawDaily, divs, undefined, [], [], { code: '601318', divsPerYear: 2 });
+    const last = bars[bars.length - 1];
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 54.93,
+      prevClose: 54.3,
+      open: 54.4,
+      high: 55.1,
+      low: 54.2,
+      volume: 100000,
+      amountWan: 50000,
+      change: 0.63,
+      changePct: 1.16,
+      turnoverRate: 0.4,
+      peTtm: 10,
+      pb: 0.95,
+      dyTtm: 4.97,
+      totalCapYi: 9000,
+      floatCapYi: 5000,
+      limitUp: 59.73,
+      limitDown: 48.87,
+      volRatio: 1,
+      high52w: 56.57,
+      low52w: 45,
+      timestamp: `${last.time} 15:00:00`,
+      tradeDate: last.time,
+    };
+
+    const flatPos: StockPosition = {
+      ...DEFAULT_PORTFOLIO.stocks[0],
+      lockedHigh: 56.57, // L1 = 54.31
+      tShares: 0,
+      tAvgCost: 0,
+      tier: 0,
+    };
+    const flatPlan = computeLiveOrderPlan(bars, quote, flatPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
+    expect(flatPlan.nextSell).toBeNull();
+    expect(flatPlan.previewSellPrice).toBeCloseTo(56.48, 2); // 54.31 * 1.04
+    expect(flatPlan.previewSellTpRate).toBe(0.04);
+    expect(flatPlan.r4SellPrice).toBeCloseTo(85.31, 2); // 2.73 / 0.032
+    expect(flatPlan.r4BuyPrice).toBeCloseTo(54.6, 2); // 2.73 / 0.05
+
+    const heldPos: StockPosition = { ...flatPos, tShares: 500, tAvgCost: 54.31, tier: 1 };
+    const heldPlan = computeLiveOrderPlan(bars, quote, heldPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
+    expect(heldPlan.nextSell?.price).toBeCloseTo(56.48, 2);
+    expect(heldPlan.previewSellPrice).toBeNull();
+    expect(heldPlan.r4SellPrice).toBeCloseTo(85.31, 2);
+  });
 });

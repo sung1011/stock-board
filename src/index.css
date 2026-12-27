@@ -1513,8 +1513,60 @@ body {
   color: var(--text-secondary);
 }
 
+.intraday-status-pill.preview-sell {
+  background: var(--sell-bg);
+  border-color: var(--sell-border);
+  border-style: dashed;
+  color: var(--sell-color);
+}
+
+.intraday-status-pill.r4-sell {
+  background: var(--r4-sell-bg);
+  border-color: var(--r4-sell-border);
+  color: var(--r4-sell-color);
+  font-weight: 500;
+}
+
 .intraday-status-pill.muted {
   color: var(--text-muted);
+}
+
+.r4-price-anchors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.r4-anchor-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  font-size: 11px;
+}
+
+.r4-anchor-chip.sell {
+  background: var(--r4-sell-bg);
+  border-color: var(--r4-sell-border);
+}
+
+.r4-anchor-chip.buy {
+  background: var(--r4-buy-bg);
+  border-color: var(--r4-buy-border);
+}
+
+.r4-anchor-label {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.r4-anchor-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .live-alert-banner {

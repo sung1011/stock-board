@@ -878,6 +878,19 @@ export function computeLiveOrderPlan(
     };
   }
 
+  // Preview take-profit price when T-position is flat (if L1 fills next)
+  const previewSellTpRate = params.tpShallow;
+  const previewSellPrice =
+    nextSell === null && position.tShares === 0 && nextBuy !== null
+      ? round2(nextBuy.price * (1 + previewSellTpRate))
+      : null;
+
+  // Macro R4 price thresholds converted from clean annual dividend
+  const r4SellPrice =
+    divTtm > 0 && params.dyR4Sell > 0 ? round2(divTtm / params.dyR4Sell) : null;
+  const r4BuyPrice =
+    divTtm > 0 && params.dyR4Buy > 0 ? round2(divTtm / params.dyR4Buy) : null;
+
   // R4-Reserve Dividend Yield Cycle Diagnosis (with ±15% buffer, >10k RMB threshold & rescue reserve!)
   let r4Zone: R4Zone = 'neutral';
   let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S5-Pro 做 T`;
@@ -1024,6 +1037,10 @@ export function computeLiveOrderPlan(
     levels: [round2(levels[0]), round2(levels[1]), round2(levels[2]), round2(levels[3])],
     nextBuy,
     nextSell,
+    previewSellPrice,
+    previewSellTpRate,
+    r4SellPrice,
+    r4BuyPrice,
     baseMarketValue,
     tMarketValue,
     baseWeightPct,

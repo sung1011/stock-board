@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.17',
+    date: '2026-12-27',
+    summary: '图表右侧补齐卖点提示：T 仓空仓时显示淡蓝「预S (L1+4%)」参考线，并同步标注 R4 过热减仓价（DY<3.2%）与黄金坑价，不挤压 K 线。',
+  },
+  {
     version: 'v1.16',
     date: '2026-12-27',
     summary: '主界面新增「回测」直达按钮，回测弹框标题支持自由输入起止日期并切换「至今」，默认回测近 1 年且自动持久化起止区间。',

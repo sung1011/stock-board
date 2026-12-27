@@ -227,24 +227,61 @@ export function IntradayChart({
       );
     }
 
-    // Active Buy/Sell Price Lines (filtered to prevent far-off L3/L4 from squashing intraday Y-axis)
+    // Active Buy/Sell Price Lines (filtered to prevent far-off L3/L4 or R4 from squashing intraday Y-axis)
     if (showOrderLines) {
       for (const ln of levelVis.visibleLines) {
-        priceSeries.createPriceLine({
-          price: ln.price,
-          color:
-            ln.kind === 'buy'
-              ? buyColor
-              : ln.kind === 'sell'
-                ? sellColor
-                : isDark
-                  ? '#cbd5e1'
-                  : '#334155',
-          lineWidth: ln.kind === 'cost' ? 1 : 2,
-          lineStyle: ln.kind === 'cost' ? LineStyle.SparseDotted : LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: ln.title,
-        });
+        if (ln.kind === 'preview_sell') {
+          priceSeries.createPriceLine({
+            price: ln.price,
+            color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
+            axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
+            axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: ln.title,
+          });
+        } else if (ln.kind === 'r4_sell') {
+          const isOverheated = analysis.orderPlan.r4Zone === 'overheated';
+          priceSeries.createPriceLine({
+            price: ln.price,
+            color: isOverheated
+              ? isDark
+                ? '#fbbf24'
+                : '#b45309'
+              : isDark
+                ? 'rgba(251, 191, 36, 0.65)'
+                : 'rgba(180, 83, 9, 0.55)',
+            axisLabelColor: isOverheated
+              ? isDark
+                ? '#fbbf24'
+                : '#b45309'
+              : isDark
+                ? '#451a03'
+                : '#fef3c7',
+            axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
+            lineWidth: isOverheated ? 2 : 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: ln.title,
+          });
+        } else {
+          priceSeries.createPriceLine({
+            price: ln.price,
+            color:
+              ln.kind === 'buy'
+                ? buyColor
+                : ln.kind === 'sell'
+                  ? sellColor
+                  : isDark
+                    ? '#cbd5e1'
+                    : '#334155',
+            lineWidth: ln.kind === 'cost' ? 1 : 2,
+            lineStyle: ln.kind === 'cost' ? LineStyle.SparseDotted : LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: ln.title,
+          });
+        }
       }
     }
 
@@ -328,7 +365,18 @@ export function IntradayChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [points, basePrevClose, showVwap, showOrderLines, levelVis.visibleLines, crossings, crossingByTime, mode, theme]);
+  }, [
+    points,
+    basePrevClose,
+    showVwap,
+    showOrderLines,
+    levelVis.visibleLines,
+    crossings,
+    crossingByTime,
+    mode,
+    theme,
+    analysis.orderPlan.r4Zone,
+  ]);
 
   const activePoint = hovered?.point ?? latestPoint;
   const activeCrossing = hovered
@@ -513,7 +561,9 @@ export function IntradayChart({
               lineStatus.sellState === 'active'
                 ? 'sell'
                 : lineStatus.sellState === 'empty'
-                  ? 'sell-empty'
+                  ? analysis.orderPlan.previewSellPrice !== null
+                    ? 'preview-sell'
+                    : 'sell-empty'
                   : 'muted'
             }`}
           >

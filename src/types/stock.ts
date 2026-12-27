@@ -252,6 +252,13 @@ export interface LiveOrderPlan {
   levels: [number, number, number, number];
   nextBuy: NextBuyOrder | null;
   nextSell: NextSellOrder | null;
+  /** Preview take-profit price if empty T-position buys L1 (B-L1 × (1 + tpShallow)) */
+  previewSellPrice: number | null;
+  previewSellTpRate: number;
+  /** Macro R4 overheated base-trim price (cleanAnnualDiv / dyR4Sell) */
+  r4SellPrice: number | null;
+  /** Macro R4 golden-pit base-add price (cleanAnnualDiv / dyR4Buy) */
+  r4BuyPrice: number | null;
   baseMarketValue: number;
   tMarketValue: number;
   baseWeightPct: number; // 0..1 of total portfolio equity

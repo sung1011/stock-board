@@ -118,6 +118,17 @@ export function MiniStockChart({ analysis, timeframe, theme, onSelect }: MiniSto
         axisLabelVisible: true,
         title: 'S止盈',
       });
+    } else if (analysis.orderPlan.previewSellPrice !== null) {
+      candle.createPriceLine({
+        price: analysis.orderPlan.previewSellPrice,
+        color: isDark ? 'rgba(96, 165, 250, 0.55)' : 'rgba(29, 78, 216, 0.45)',
+        axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
+        axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: '预S',
+      });
     }
 
     const vol = chart.addSeries(

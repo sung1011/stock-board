@@ -158,31 +158,39 @@ describe('Intraday Minute Parsing, B/S Crossing Detection & Live Alerts', () => 
     expect(second).toHaveLength(0);
   });
 
-  it('explains why sell line is absent when T-shares are empty and displays S target once T-shares are held', () => {
+  it('shows preview S (L1+4%) & R4 sell price when T-shares are empty and switches to live S target once T-shares are held', () => {
     const divs: DividendRecord[] = [{ exDate: '2026-06-10', cashPerShare: 2.7 }];
     const bars = enrichDailyBars(makeDaily(54.5), divs);
     const quote = makeQuote('601318', 54.93, 54.3);
     const pts = parseTencentMinuteDay('20261225', ['0930 54.38 1000 5438000', '1500 54.93 2000 10948000'], 54.3);
 
-    // Case 1: Empty T-shares -> clear explanation for absent sell line
+    // Case 1: Empty T-shares -> preview S (L1+4%) line inside visual band, R4 sell kept off-axis, status explains both
     const emptyPos = { ...DEFAULT_PORTFOLIO.stocks[0], tShares: 0, tAvgCost: 0, tier: 0 as const, lockedHigh: 56.57 };
     const emptyPlan = computeLiveOrderPlan(bars, quote, emptyPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
     const emptyVis = selectVisibleIntradayLevels(pts, 54.3, emptyPlan, emptyPos);
     const emptyStatus = buildIntradayOrderLineStatus(emptyPlan, emptyPos, emptyVis);
 
+    expect(emptyPlan.previewSellPrice).toBeCloseTo(56.48, 2);
+    expect(emptyPlan.r4SellPrice).toBeCloseTo(84.38, 2);
+    expect(emptyVis.visibleLines.some((l) => l.kind === 'preview_sell')).toBe(true);
+    expect(emptyVis.visibleLines.some((l) => l.kind === 'r4_sell')).toBe(false); // far above intraday band
     expect(emptyStatus.buyState).toBe('active');
     expect(emptyStatus.buyText).toContain('B-L1');
     expect(emptyStatus.sellState).toBe('empty');
-    expect(emptyStatus.sellText).toContain('无卖出线');
-    expect(emptyStatus.sellText).toContain('机动 T 仓为空');
+    expect(emptyStatus.sellText).toContain('预S(L1+4%) 56.48');
+    expect(emptyStatus.sellText).toContain('R4减仓价 84.38');
 
-    // Case 2: Holding L1 T-shares -> active S sell line shown
+    // Case 2: Holding L1 T-shares -> active S sell line replaces preview S
     const heldPos = { ...DEFAULT_PORTFOLIO.stocks[0], tShares: 500, tAvgCost: 53.0, tier: 1 as const, lockedHigh: 56.57 };
     const heldPlan = computeLiveOrderPlan(bars, quote, heldPos, DEFAULT_STRATEGY_PARAMS, 407300, 200000, 715400, divs);
     const heldVis = selectVisibleIntradayLevels(pts, 54.3, heldPlan, heldPos);
     const heldStatus = buildIntradayOrderLineStatus(heldPlan, heldPos, heldVis);
 
+    expect(heldPlan.previewSellPrice).toBeNull();
+    expect(heldVis.visibleLines.some((l) => l.kind === 'preview_sell')).toBe(false);
+    expect(heldVis.visibleLines.some((l) => l.kind === 'sell')).toBe(true);
     expect(heldStatus.sellState).toBe('active');
     expect(heldStatus.sellText).toContain('卖线 S 55.12');
+    expect(heldStatus.sellText).toContain('R4减仓价 84.38');
   });
 });

@@ -455,6 +455,36 @@ export function StockChart({
           axisLabelVisible: true,
           title: `▶ S止盈 (+${(plan.nextSell.tpRate * 100).toFixed(0)}%)`,
         });
+      } else if (plan.previewSellPrice !== null) {
+        const tpPct = (plan.previewSellTpRate * 100).toFixed(0);
+        candleSeries.createPriceLine({
+          price: plan.previewSellPrice,
+          color: isDark ? 'rgba(96, 165, 250, 0.58)' : 'rgba(29, 78, 216, 0.48)',
+          axisLabelColor: isDark ? '#1e3a5f' : '#dbeafe',
+          axisLabelTextColor: isDark ? '#93c5fd' : '#1d4ed8',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: `预S (L1+${tpPct}%)`,
+        });
+      }
+
+      if (plan.r4SellPrice !== null) {
+        const isOverheated = plan.r4Zone === 'overheated';
+        candleSeries.createPriceLine({
+          price: plan.r4SellPrice,
+          color: isOverheated
+            ? r4SellColor
+            : isDark
+              ? 'rgba(251, 191, 36, 0.62)'
+              : 'rgba(180, 83, 9, 0.52)',
+          axisLabelColor: isOverheated ? r4SellColor : isDark ? '#451a03' : '#fef3c7',
+          axisLabelTextColor: isOverheated ? '#ffffff' : isDark ? '#fcd34d' : '#92400e',
+          lineWidth: isOverheated ? 2 : 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: isOverheated ? '▶ S·R4 减底仓' : 'S·R4 (DY<3.2%)',
+        });
       }
     }
 
@@ -1341,6 +1371,38 @@ export function StockChart({
             <span style={{ color: 'var(--text-faint)' }}>点击 K 线/量柱可回测买点</span>
           )}
         </div>
+
+        {showOrderLines && (
+          <div id="kline-sell-status-bar" className="intraday-line-status-row">
+            {analysis.orderPlan.nextSell ? (
+              <span id="kline-sell-pill" className="intraday-status-pill mono sell">
+                实盘卖线 ▶ S止盈 {analysis.orderPlan.nextSell.price.toFixed(2)}（T仓 +
+                {(analysis.orderPlan.nextSell.tpRate * 100).toFixed(0)}% ·{' '}
+                {analysis.orderPlan.nextSell.modeLabel}）
+              </span>
+            ) : analysis.orderPlan.previewSellPrice !== null ? (
+              <span id="kline-sell-pill" className="intraday-status-pill mono preview-sell">
+                空仓参考 预S(L1+{(analysis.orderPlan.previewSellTpRate * 100).toFixed(0)}%){' '}
+                {analysis.orderPlan.previewSellPrice.toFixed(2)}（买入 L1 后转实盘卖单）
+              </span>
+            ) : (
+              <span id="kline-sell-pill" className="intraday-status-pill mono sell-empty">
+                无实盘卖线：请补充 T 仓成本均价以生成止盈 S 线
+              </span>
+            )}
+            {analysis.orderPlan.r4SellPrice !== null && (
+              <span id="kline-r4-sell-pill" className="intraday-status-pill mono r4-sell">
+                R4 过热减仓卖点(DY&lt;3.2%) {analysis.orderPlan.r4SellPrice.toFixed(2)}
+                {analysis.orderPlan.lastPrice > 0 &&
+                  `（${
+                    analysis.orderPlan.r4SellPrice > analysis.orderPlan.lastPrice
+                      ? `+${(((analysis.orderPlan.r4SellPrice - analysis.orderPlan.lastPrice) / analysis.orderPlan.lastPrice) * 100).toFixed(1)}%`
+                      : '已触发'
+                  }）`}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

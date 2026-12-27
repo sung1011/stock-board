@@ -90,7 +90,7 @@ export function detectIntradayCrossings(
 }
 
 export interface IntradayVisibleLine {
-  kind: 'buy' | 'sell' | 'cost';
+  kind: 'buy' | 'sell' | 'preview_sell' | 'r4_sell' | 'cost';
   price: number;
   title: string;
 }
@@ -164,6 +164,27 @@ export function selectVisibleIntradayLevels(
         `待卖 S ${s.price.toFixed(2)} (+${(s.distancePct * 100).toFixed(1)}%，超出分时可视区)`,
       );
     }
+  } else if (orderPlan.previewSellPrice !== null) {
+    const pSell = orderPlan.previewSellPrice;
+    const tpPct = (orderPlan.previewSellTpRate * 100).toFixed(0);
+    if (pSell >= bandLow && pSell <= bandHigh) {
+      visibleLines.push({
+        kind: 'preview_sell',
+        price: pSell,
+        title: `预S (L1+${tpPct}%)`,
+      });
+    }
+  }
+
+  if (orderPlan.r4SellPrice !== null) {
+    const r4Sell = orderPlan.r4SellPrice;
+    if (r4Sell >= bandLow && r4Sell <= bandHigh) {
+      visibleLines.push({
+        kind: 'r4_sell',
+        price: r4Sell,
+        title: orderPlan.r4Zone === 'overheated' ? '▶ S·R4 减底仓' : 'S·R4 (DY<3.2%)',
+      });
+    }
   }
 
   return { visibleLines, offscreenHints };
@@ -204,18 +225,27 @@ export function buildIntradayOrderLineStatus(
     buyState = 'none';
   }
 
+  const r4SellSuffix =
+    orderPlan.r4SellPrice !== null
+      ? ` · R4减仓价 ${orderPlan.r4SellPrice.toFixed(2)}`
+      : '';
+
   let sellText = '';
   let sellState: IntradayOrderLineStatus['sellState'] = 'empty';
   if (orderPlan.nextSell) {
     const s = orderPlan.nextSell;
     const tpPct = (s.tpRate * 100).toFixed(0);
     if (sellVisible) {
-      sellText = `卖线 S ${s.price.toFixed(2)}（T仓 +${tpPct}% · ${s.modeLabel}）`;
+      sellText = `卖线 S ${s.price.toFixed(2)}（T仓 +${tpPct}% · ${s.modeLabel}）${r4SellSuffix}`;
       sellState = 'active';
     } else {
-      sellText = `待卖 S ${s.price.toFixed(2)}（+${(s.distancePct * 100).toFixed(1)}%，超出分时可视区）`;
+      sellText = `待卖 S ${s.price.toFixed(2)}（+${(s.distancePct * 100).toFixed(1)}%，超出分时可视区）${r4SellSuffix}`;
       sellState = 'offscreen';
     }
+  } else if (position.tShares <= 0 && orderPlan.previewSellPrice !== null) {
+    const tpPct = (orderPlan.previewSellTpRate * 100).toFixed(0);
+    sellText = `T仓空仓 · 预S(L1+${tpPct}%) ${orderPlan.previewSellPrice.toFixed(2)}（买L1后转实盘卖单）${r4SellSuffix}`;
+    sellState = 'empty';
   } else {
     const baseNote =
       orderPlan.r4Action.action === 'sell_base' && !orderPlan.r4Action.withinBuffer
@@ -223,8 +253,8 @@ export function buildIntradayOrderLineStatus(
         : '；买入 B-L1 成交后自动生成 +4% 止盈 S 线';
     sellText =
       position.tShares <= 0
-        ? `无卖出线：当前机动 T 仓为空（底仓锁仓吃息${baseNote}）`
-        : '无卖出线：请补充 T 仓成本均价以生成止盈 S 线';
+        ? `无卖出线：当前机动 T 仓为空（底仓锁仓吃息${baseNote}）${r4SellSuffix}`
+        : `无卖出线：请补充 T 仓成本均价以生成止盈 S 线${r4SellSuffix}`;
     sellState = 'empty';
   }
 
