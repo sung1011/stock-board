@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   LineChart,
   Moon,
+  Radar,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -105,6 +106,9 @@ const ScenarioSandboxModal = lazy(() =>
 const SectorBoard = lazy(() =>
   import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
 );
+const ValueRadarBoard = lazy(() =>
+  import('./components/ValueRadarBoard').then((m) => ({ default: m.ValueRadarBoard })),
+);
 const MiniStockChart = lazy(() =>
   import('./components/MiniStockChart').then((m) => ({ default: m.MiniStockChart })),
 );
@@ -161,7 +165,7 @@ export function App() {
   const [selectedCode, setSelectedCode] = useState<string>(() => loadPortfolioConfig().stocks[0]?.code ?? '601318');
   const [timeframe, setTimeframe] = useState<Timeframe>('daily');
   const [priceMode, setPriceMode] = useState<PriceMode>('qfq');
-  const [viewMode, setViewMode] = useState<'single' | 'grid' | 'sectors'>('single');
+  const [viewMode, setViewMode] = useState<'single' | 'grid' | 'radar' | 'sectors'>('single');
   const [sectorRefreshSignal, setSectorRefreshSignal] = useState(0);
   const [autoPoll, setAutoPoll] = useState(true);
 
@@ -1001,6 +1005,17 @@ export function App() {
                 多股同屏
               </button>
               <button
+                id="btn-view-radar"
+                type="button"
+                className={`seg-btn ${viewMode === 'radar' ? 'active' : ''}`}
+                onClick={() => setViewMode('radar')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                title="持仓横向性价比排位雷达：五维对比谁最便宜、谁最接近买点、共享现金池优先给谁"
+              >
+                <Radar size={13} />
+                性价比
+              </button>
+              <button
                 id="btn-view-sectors"
                 type="button"
                 className={`seg-btn ${viewMode === 'sectors' ? 'active' : ''}`}
@@ -1303,6 +1318,33 @@ export function App() {
             </Suspense>
           </ErrorBoundary>
         </main>
+      ) : viewMode === 'radar' ? (
+        <ErrorBoundary title="性价比排位雷达模块暂时加载异常">
+          <Suspense
+            fallback={
+              <main className="empty-state">
+                <RefreshCw size={22} className="spin" />
+                <div>正在加载「性价比排位雷达」...</div>
+              </main>
+            }
+          >
+            <ValueRadarBoard
+              analyses={orderedAnalyses}
+              params={config.params}
+              sharedCash={config.sharedCash}
+              portfolioReserve={portfolioReserve}
+              onJumpStock={(code) => {
+                setSelectedCode(code);
+                setViewMode('single');
+              }}
+              onOpenBacktest={(code) => handleOpenBacktest(code)}
+              onOpenSandbox={(code) => {
+                setSelectedCode(code);
+                setShowSandboxModal(true);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <main className="workspace">
           {/* Left Rail: Multi-stock holdings & signal radar */}

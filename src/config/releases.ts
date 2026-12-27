@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.22',
+    date: '2026-12-27',
+    summary: '主视图新增「性价比」横向排位雷达：五维雷达叠图、估值温度×股息率象限图、四套打分偏好切换、全持仓排位榜与新增资金智能分配模拟器。',
+  },
+  {
     version: 'v1.21',
     date: '2026-12-27',
     summary: '回测新增「组合联合回测」页签：支持多股共享现金池联合回测、N×N 相关性热力图与同跌共振率、跨股救命子弹预留审计及个股贡献拆解。',
