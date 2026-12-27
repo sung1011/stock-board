@@ -159,8 +159,10 @@ async function fetchTencentKline(
   period: 'day' | 'week',
   count: number,
   adjust: '' | 'qfq',
+  startDate = '',
+  endDate = '',
 ): Promise<RawKlineBar[]> {
-  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${symbol},${period},,,${count},${adjust}`;
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${symbol},${period},${startDate},${endDate},${count},${adjust}`;
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`K线接口返回异常 (${res.status})`);
@@ -525,6 +527,97 @@ export async function fetchStockBundle(
     bondYields,
     fetchedAt: Date.now(),
   };
+}
+
+const extendedDailyCache = new Map<string, DailyBar[]>();
+
+function shiftDateDays(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Backfills earlier daily raw + qfq bars on demand (up to ~5+ years, ~2021 onward)
+ * whenever the user triggers a point-in-time backtest on an older weekly candle.
+ */
+export async function fetchExtendedDailyBars(
+  symbol: string,
+  currentBars: DailyBar[],
+  targetDate: string,
+  dividends: DividendRecord[],
+): Promise<DailyBar[]> {
+  if (currentBars.length === 0) return currentBars;
+  // Require ~110 calendar days (~70 trading days) before targetDate so MA60 is warmed up
+  const neededEarliest = shiftDateDays(targetDate, -110);
+  if (currentBars[0].time <= neededEarliest) {
+    return currentBars;
+  }
+
+  const cached = extendedDailyCache.get(symbol);
+  if (cached && cached.length > currentBars.length && cached[0].time <= neededEarliest) {
+    // Re-sync tail with latest live currentBars
+    const olderOnly = cached.filter((b) => b.time < currentBars[0].time);
+    return [...olderOnly, ...currentBars];
+  }
+
+  let merged = [...currentBars];
+  const divByDate = new Map<string, number>();
+  for (const d of dividends) {
+    divByDate.set(d.exDate, (divByDate.get(d.exDate) ?? 0) + d.cashPerShare);
+  }
+
+  // Up to 2 backward 640-day chunks (~5+ years of daily bars)
+  for (let round = 0; round < 2; round++) {
+    const earliest = merged[0]?.time;
+    if (!earliest || earliest <= neededEarliest) break;
+    const chunkEnd = shiftDateDays(earliest, -1);
+    const chunkStart = shiftDateDays(chunkEnd, -1150);
+
+    try {
+      const [rawOlder, qfqOlder] = await Promise.all([
+        fetchTencentKline(symbol, 'day', 640, '', chunkStart, chunkEnd),
+        fetchTencentKline(symbol, 'day', 640, 'qfq', chunkStart, chunkEnd),
+      ]);
+      if (rawOlder.length === 0 || qfqOlder.length === 0) break;
+
+      // Supplement missing early dividends if Eastmoney JSONP didn't cover far back
+      const inferred = inferDividendsFromRawAndQfq(rawOlder, qfqOlder);
+      for (const inf of inferred) {
+        if (!divByDate.has(inf.exDate)) {
+          divByDate.set(inf.exDate, inf.cashPerShare);
+        }
+      }
+
+      const rawByDate = new Map(rawOlder.map((b) => [b.time, b]));
+      const olderAligned: DailyBar[] = [];
+      for (const q of qfqOlder) {
+        if (q.time >= earliest) continue;
+        const raw = rawByDate.get(q.time) ?? q;
+        olderAligned.push({
+          time: q.time,
+          open: q.open,
+          high: q.high,
+          low: q.low,
+          close: q.close,
+          volume: q.volume,
+          rawOpen: raw.open,
+          rawHigh: raw.high,
+          rawLow: raw.low,
+          rawClose: raw.close,
+          div: divByDate.get(q.time) ?? 0,
+        });
+      }
+
+      if (olderAligned.length === 0) break;
+      merged = [...olderAligned, ...merged];
+    } catch {
+      break;
+    }
+  }
+
+  extendedDailyCache.set(symbol, merged);
+  return merged;
 }
 
 export const POPULAR_DIVIDEND_STOCKS: SearchCandidate[] = [

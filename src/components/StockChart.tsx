@@ -12,6 +12,7 @@ import {
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
+import { History } from 'lucide-react';
 import { calcQuantile } from '../engine/s5ProR4';
 import type {
   PriceMode,
@@ -30,6 +31,7 @@ interface StockChartProps {
   theme: 'light' | 'dark';
   focusDate: string | null;
   onClearFocusDate: () => void;
+  onBacktestEntryDate: (entryDate: string) => void;
 }
 
 type RangePreset = '3M' | '6M' | '1Y' | 'ALL';
@@ -86,9 +88,11 @@ export function StockChart({
   theme,
   focusDate,
   onClearFocusDate,
+  onBacktestEntryDate,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const hoveredRef = useRef<HoveredInfo | null>(null);
 
   const [showMA, setShowMA] = useState(true);
   const [showOrderLines, setShowOrderLines] = useState(true);
@@ -97,6 +101,36 @@ export function StockChart({
   const [subCollapsed, setSubCollapsed] = useState(false);
   const [rangePreset, setRangePreset] = useState<RangePreset>('6M');
   const [hovered, setHovered] = useState<HoveredInfo | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    stockCode: string;
+    timeframe: Timeframe;
+    x: number;
+    y: number;
+    bar: HoveredInfo;
+  } | null>(null);
+
+  useEffect(() => {
+    hoveredRef.current = hovered;
+  }, [hovered]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('#chart-context-menu')) return;
+      if (target?.closest('.chart-canvas-wrap')) return;
+      setContextMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [contextMenu]);
 
   const activeMarkers = useMemo(() => {
     return timeframe === 'daily' ? analysis.dailyMarkers : analysis.weeklyMarkers;
@@ -813,6 +847,34 @@ export function StockChart({
       });
     });
 
+    // Bar click -> pop up right-click-style context menu with extensible options (e.g. 回测买点)
+    chart.subscribeClick((param) => {
+      if (!param.time || !param.point) {
+        setContextMenu(null);
+        return;
+      }
+      const tStr = String(param.time);
+      const b = barByTime.get(tStr);
+      if (!b) {
+        setContextMenu(null);
+        return;
+      }
+      const menuW = 248;
+      const menuH = 114;
+      const x = Math.max(8, Math.min(param.point.x + 10, el.clientWidth - menuW - 8));
+      const y = Math.max(8, Math.min(param.point.y + 10, el.clientHeight - menuH - 8));
+      setContextMenu({
+        stockCode: analysis.position.code,
+        timeframe,
+        x,
+        y,
+        bar: {
+          ...b,
+          markers: markersByDate.get(b.time) ?? [],
+        },
+      });
+    });
+
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
@@ -1108,8 +1170,28 @@ export function StockChart({
         </div>
       </div>
 
-      {/* Multi-pane Lightweight Chart Canvas with floating B/S signal overlay (zero layout shift) */}
-      <div className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}>
+      {/* Multi-pane Lightweight Chart Canvas with floating B/S signal overlay & bar-click context menu */}
+      <div
+        className={`chart-canvas-wrap ${!showPane2 ? 'compact' : ''}`}
+        onContextMenu={(e) => {
+          const bar = hoveredRef.current;
+          const el = containerRef.current;
+          if (!bar || !el) return;
+          e.preventDefault();
+          const rect = el.getBoundingClientRect();
+          const menuW = 248;
+          const menuH = 114;
+          const x = Math.max(8, Math.min(e.clientX - rect.left + 8, rect.width - menuW - 8));
+          const y = Math.max(8, Math.min(e.clientY - rect.top + 8, rect.height - menuH - 8));
+          setContextMenu({
+            stockCode: analysis.position.code,
+            timeframe,
+            x,
+            y,
+            bar,
+          });
+        }}
+      >
         {activeCallout && (
           <div
             id="legend-signal-overlay"
@@ -1132,6 +1214,53 @@ export function StockChart({
             <span className="signal-detail-text">{activeCallout.detail}</span>
           </div>
         )}
+
+        {contextMenu &&
+          contextMenu.stockCode === analysis.position.code &&
+          contextMenu.timeframe === timeframe && (
+            <div
+              id="chart-context-menu"
+              className="chart-context-menu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              role="menu"
+              aria-label="K线操作菜单"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="chart-ctx-header mono">
+                <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {contextMenu.bar.time}
+                  {timeframe === 'weekly' ? ' 周线' : ''}
+                </span>
+                <span>收 {contextMenu.bar.close.toFixed(2)}</span>
+                {contextMenu.bar.dy !== null && (
+                  <span style={{ color: 'var(--r4-buy-color)' }}>
+                    息 {contextMenu.bar.dy.toFixed(2)}%
+                  </span>
+                )}
+              </div>
+
+              <div className="chart-ctx-list">
+                <button
+                  id="btn-ctx-backtest"
+                  type="button"
+                  role="menuitem"
+                  className="chart-ctx-item"
+                  onClick={() => {
+                    const dt = contextMenu.bar.time;
+                    setContextMenu(null);
+                    onBacktestEntryDate(dt);
+                  }}
+                >
+                  <History size={14} className="chart-ctx-icon" />
+                  <span className="chart-ctx-text">
+                    <strong>回测买点</strong>
+                    <small>以此日建底仓，按策略交易至今日</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       </div>
 
@@ -1180,11 +1309,12 @@ export function StockChart({
           </button>
         </div>
 
-        {!subCollapsed && subMetaText && (
-          <div className="subchart-meta mono">
-            <span>{subMetaText}</span>
-          </div>
-        )}
+        <div className="subchart-meta mono">
+          <span>{!subCollapsed && subMetaText ? subMetaText : '点击任意 K 线或成交量柱，可弹出「回测买点」菜单'}</span>
+          {!subCollapsed && subMetaText && (
+            <span style={{ color: 'var(--text-faint)' }}>点击 K 线/量柱可回测买点</span>
+          )}
+        </div>
       </div>
     </div>
   );

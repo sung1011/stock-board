@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.10',
+    date: '2026-12-27',
+    summary: '点击日/周线 K 线或成交量柱弹出菜单，支持「回测买点」一键查看收益成绩、净值对比与完整交易流水。',
+  },
+  {
     version: 'v1.9',
     date: '2026-12-27',
     summary: '买卖点悬停提示改为在指标行下方悬浮展示，同时保留均线/PB 数值且图表零跳动。',

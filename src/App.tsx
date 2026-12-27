@@ -40,6 +40,7 @@ import {
   saveSeenReleaseVersion,
   saveThemePreference,
 } from './services/storage';
+import { BacktestModal } from './components/BacktestModal';
 import { HoldingsRail } from './components/HoldingsRail';
 import { IntradayChart } from './components/IntradayChart';
 import { MiniStockChart } from './components/MiniStockChart';
@@ -111,6 +112,7 @@ export function App() {
   const [showSpecModal, setShowSpecModal] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showAlertModal, setShowAlertModal] = useState(false);
+  const [backtestTarget, setBacktestTarget] = useState<{ code: string; entryDate: string } | null>(null);
   const [isStandalone, setIsStandalone] = useState(() => detectStandalonePwa());
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [focusDate, setFocusDate] = useState<string | null>(null);
@@ -970,6 +972,9 @@ export function App() {
                   theme={theme}
                   focusDate={focusDate}
                   onClearFocusDate={() => setFocusDate(null)}
+                  onBacktestEntryDate={(entryDate) =>
+                    setBacktestTarget({ code: selectedAnalysis.position.code, entryDate })
+                  }
                 />
               )}
 
@@ -1127,6 +1132,19 @@ export function App() {
             setTimeframe('intraday');
           }}
           onClose={() => setShowAlertModal(false)}
+        />
+      )}
+
+      {backtestTarget && analyses[backtestTarget.code] && bundles[backtestTarget.code] && (
+        <BacktestModal
+          analysis={analyses[backtestTarget.code]}
+          bundle={bundles[backtestTarget.code]}
+          params={config.params}
+          sharedCash={config.sharedCash}
+          cashFloor={config.cashFloor}
+          stockCount={config.stocks.length}
+          entryDate={backtestTarget.entryDate}
+          onClose={() => setBacktestTarget(null)}
         />
       )}
 
