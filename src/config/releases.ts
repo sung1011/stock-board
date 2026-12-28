@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.32',
+    date: '2026-12-28',
+    summary: '修复板块日内等按需模块偶发动态导入失败：优化 SW 静态资源缓存、增加断网自动重试、真正可恢复的「重试」与发版后自动无感刷新。',
+  },
+  {
     version: 'v1.31',
     date: '2026-12-27',
     summary: '共享现金池支持直接照抄券商 App「总资产」或「可用资金」自动换算（联动下方持仓实时扣减），并在策略页新增 50% 保护红线一键建议。',

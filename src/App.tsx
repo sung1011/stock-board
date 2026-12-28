@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -86,6 +86,8 @@ import { IntradayChart } from './components/IntradayChart';
 import { StockChart } from './components/StockChart';
 import { StrategyPanel } from './components/StrategyPanel';
 import { ToolsMenu } from './components/ToolsMenu';
+import { consumePendingViewMode, type PendingViewMode } from './utils/chunkLoader';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import type {
   AlertRecord,
   AlertSettings,
@@ -100,59 +102,62 @@ import type {
   TradeJournalEntry,
 } from './types/stock';
 
-// Lazy-loaded heavy views & modals to keep initial PWA bundle lean
-const BacktestModal = lazy(() =>
+// Lazy-loaded heavy views & modals with automatic transient retry & stale-deploy recovery
+const BacktestModal = lazyWithRetry(() =>
   import('./components/BacktestModal').then((m) => ({ default: m.BacktestModal })),
 );
-const ScenarioSandboxModal = lazy(() =>
+const ScenarioSandboxModal = lazyWithRetry(() =>
   import('./components/ScenarioSandboxModal').then((m) => ({ default: m.ScenarioSandboxModal })),
 );
-const CostZeroModal = lazy(() =>
+const CostZeroModal = lazyWithRetry(() =>
   import('./components/CostZeroModal').then((m) => ({ default: m.CostZeroModal })),
 );
-const SectorBoard = lazy(() =>
-  import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
+const SectorBoard = lazyWithRetry(
+  () => import('./components/SectorBoard').then((m) => ({ default: m.SectorBoard })),
+  { pendingViewMode: 'sectors' },
 );
-const ValueRadarBoard = lazy(() =>
-  import('./components/ValueRadarBoard').then((m) => ({ default: m.ValueRadarBoard })),
+const ValueRadarBoard = lazyWithRetry(
+  () => import('./components/ValueRadarBoard').then((m) => ({ default: m.ValueRadarBoard })),
+  { pendingViewMode: 'radar' },
 );
-const MiniStockChart = lazy(() =>
-  import('./components/MiniStockChart').then((m) => ({ default: m.MiniStockChart })),
+const MiniStockChart = lazyWithRetry(
+  () => import('./components/MiniStockChart').then((m) => ({ default: m.MiniStockChart })),
+  { pendingViewMode: 'grid' },
 );
-const PortfolioSettingsModal = lazy(() =>
+const PortfolioSettingsModal = lazyWithRetry(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.PortfolioSettingsModal })),
 );
-const QuickHoldingsModal = lazy(() =>
+const QuickHoldingsModal = lazyWithRetry(() =>
   import('./components/QuickHoldingsModal').then((m) => ({ default: m.QuickHoldingsModal })),
 );
-const SyncImportModal = lazy(() =>
+const SyncImportModal = lazyWithRetry(() =>
   import('./components/SyncImportModal').then((m) => ({ default: m.SyncImportModal })),
 );
-const QuickTradeConfirmModal = lazy(() =>
+const QuickTradeConfirmModal = lazyWithRetry(() =>
   import('./components/TradeJournalModals').then((m) => ({ default: m.QuickTradeConfirmModal })),
 );
-const ExDivAdjustModal = lazy(() =>
+const ExDivAdjustModal = lazyWithRetry(() =>
   import('./components/TradeJournalModals').then((m) => ({ default: m.ExDivAdjustModal })),
 );
-const TradeJournalModal = lazy(() =>
+const TradeJournalModal = lazyWithRetry(() =>
   import('./components/TradeJournalModals').then((m) => ({ default: m.TradeJournalModal })),
 );
-const AddStockModal = lazy(() =>
+const AddStockModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.AddStockModal })),
 );
-const RemoveStockModal = lazy(() =>
+const RemoveStockModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.RemoveStockModal })),
 );
-const MorningReportModal = lazy(() =>
+const MorningReportModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.MorningReportModal })),
 );
-const StrategySpecModal = lazy(() =>
+const StrategySpecModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.StrategySpecModal })),
 );
-const InstallPwaModal = lazy(() =>
+const InstallPwaModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.InstallPwaModal })),
 );
-const AlertCenterModal = lazy(() =>
+const AlertCenterModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.AlertCenterModal })),
 );
 
@@ -176,7 +181,7 @@ export function App() {
   const [selectedCode, setSelectedCode] = useState<string>(() => loadPortfolioConfig().stocks[0]?.code ?? '601318');
   const [timeframe, setTimeframe] = useState<Timeframe>('daily');
   const [priceMode, setPriceMode] = useState<PriceMode>('qfq');
-  const [viewMode, setViewMode] = useState<'single' | 'grid' | 'radar' | 'sectors'>('single');
+  const [viewMode, setViewMode] = useState<PendingViewMode>(() => consumePendingViewMode() ?? 'single');
   const [sectorRefreshSignal, setSectorRefreshSignal] = useState(0);
   const [autoPoll, setAutoPoll] = useState(true);
 
@@ -1220,7 +1225,7 @@ export function App() {
 
       {/* Main Content */}
       {viewMode === 'sectors' ? (
-        <ErrorBoundary title="板块日内模块暂时加载异常">
+        <ErrorBoundary title="板块日内模块暂时加载异常" pendingViewMode="sectors">
           <Suspense
             fallback={
               <main className="empty-state">
@@ -1290,7 +1295,7 @@ export function App() {
             </label>
           </div>
 
-          <ErrorBoundary title="多股同屏图表加载异常">
+          <ErrorBoundary title="多股同屏图表加载异常" pendingViewMode="grid">
             <Suspense
               fallback={
                 <div className="panel empty-state">
@@ -1317,7 +1322,7 @@ export function App() {
           </ErrorBoundary>
         </main>
       ) : viewMode === 'radar' ? (
-        <ErrorBoundary title="性价比排位雷达模块暂时加载异常">
+        <ErrorBoundary title="性价比排位雷达模块暂时加载异常" pendingViewMode="radar">
           <Suspense
             fallback={
               <main className="empty-state">
