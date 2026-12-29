@@ -443,7 +443,7 @@ export function CostZeroModal({
             </div>
 
             <div className="bt-kpi-card">
-              <span className="bt-kpi-label">含 S5 做T 加速归零</span>
+              <span className="bt-kpi-label">含 S6棘轮 做T 加速归零</span>
               <span className="bt-kpi-val mono" style={{ color: 'var(--sell-color)' }}>
                 {report.yearsWithT !== null ? `${report.yearsWithT.toFixed(1)} 年` : '--'}
               </span>
@@ -461,7 +461,7 @@ export function CostZeroModal({
             <div className="sandbox-sliders-grid">
               <label className="sandbox-slider-field">
                 <div className="sandbox-slider-head">
-                  <span>预期 S5-Pro 年化做T 增厚率</span>
+                  <span>预期 S6棘轮 年化做T 增厚率</span>
                   <strong className="mono" style={{ color: 'var(--sell-color)' }}>
                     +{annualTBoostPct.toFixed(1)}% / 年
                   </strong>

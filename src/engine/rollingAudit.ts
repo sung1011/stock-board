@@ -166,7 +166,7 @@ function toSample(res: BacktestResult): RollingWindowSample {
 }
 
 /**
- * Runs a full-history rolling-window S5-Pro × R4-Reserve stress audit across every historical opening
+ * Runs a full-history rolling-window S6棘轮 stress audit across every historical opening
  * spaced by `stepTradingDays`, eliminating starting-point luck and quantifying real worst-case & cash-pool pressure.
  */
 export function runRollingWindowAudit(

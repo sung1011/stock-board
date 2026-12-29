@@ -8,7 +8,7 @@ export type CostZeroMilestone =
   | 'building';
 
 export interface CostZeroProjectionOptions {
-  /** Expected annual S5-Pro swing-T return boost (% of current stock market value, e.g. 2.5) */
+  /** Expected annual S6棘轮 swing-T return boost (% of current stock market value, e.g. 2.5) */
   annualTBoostPct?: number;
   /** Expected annual dividend per share growth rate (%, e.g. 0 conservative or 3 moderate) */
   divGrowthPct?: number;
@@ -225,7 +225,7 @@ export function computeStockCostToZero(
     if (entry.code !== position.code) continue;
     if (entry.kind === 'EX_DIV_ADJUST' && entry.realizedPnl !== null) {
       journalDivReceivedRmb += entry.realizedPnl;
-    } else if (entry.kind === 'SELL_S5') {
+    } else if (entry.kind === 'SELL_S6') {
       if (entry.realizedPnl !== null) journalTPnlRmb += entry.realizedPnl;
       if (entry.keepShares > 0) journalKeptShares += entry.keepShares;
     }

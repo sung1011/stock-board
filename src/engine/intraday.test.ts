@@ -7,7 +7,7 @@ import {
   evaluateLiveCrossingAlerts,
   selectVisibleIntradayLevels,
 } from './intraday';
-import { computeLiveOrderPlan, enrichDailyBars } from './s5ProR4';
+import { computeLiveOrderPlan, enrichDailyBars } from './s6Ratchet';
 import type { DailyBar, DividendRecord, LiveQuote, StockAnalysis } from '../types/stock';
 
 function makeDaily(price: number, count = 70): DailyBar[] {

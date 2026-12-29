@@ -24,7 +24,7 @@ import {
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { computeDefaultOneYearStartDate } from './engine/backtest';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
-import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s5ProR4';
+import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s6Ratchet';
 import {
   applyExDivAdjustToConfig,
   applyQuickBuyToConfig,
@@ -266,7 +266,7 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), undoEntryId ? 6500 : 2600);
   }, []);
 
-  // Detect incoming cross-device sync hash (`#sync=S5SYNC1:...`)
+  // Detect incoming cross-device sync hash (`#sync=S6SYNC1:...` or legacy `#sync=S5SYNC1:...`)
   useEffect(() => {
     const checkHashSync = () => {
       const token = extractSyncToken(window.location.hash);
@@ -722,7 +722,7 @@ export function App() {
     [config.stocks, bundles, config.params, config.sharedCash, sessionInfo],
   );
 
-  // Run S5-Pro × R4-Reserve analysis for every holding
+  // Run S6棘轮 analysis for every holding
   const analyses = useMemo(() => {
     const map: Record<string, StockAnalysis> = {};
     for (const pos of config.stocks) {
@@ -976,9 +976,9 @@ export function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-group">
-            <img src="./icon.svg" alt="S5-Pro × R4 策略看盘图标" className="brand-mark-img" />
+            <img src="./icon.svg" alt="S6棘轮 策略看盘图标" className="brand-mark-img" />
             <div>
-              <h1 className="brand-title">S5-Pro × R4 策略看盘</h1>
+              <h1 className="brand-title">S6棘轮 策略看盘</h1>
               <div className="brand-sub">
                 <span className={`status-dot ${sessionInfo.isTrading ? 'live' : ''}`} style={{ marginRight: 5 }} />
                 {sessionInfo.label}
@@ -1146,7 +1146,7 @@ export function App() {
               type="button"
               className="btn btn-icon"
               onClick={() => setShowSettingsModal(true)}
-              title="S5-Pro × R4 策略配置与数据同步"
+              title="S6棘轮 策略配置与数据同步"
               aria-label="策略配置"
             >
               <Settings2 size={14} />
@@ -1251,7 +1251,7 @@ export function App() {
         <main className="empty-state">
           <RefreshCw size={24} className="spin" />
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>正在拉取 A 股实时行情、历史 K 线与分红数据...</div>
-          <div style={{ fontSize: 12 }}>首次加载约 1~2 秒，将自动按 S5-Pro × R4 策略标注 B/S 点位</div>
+          <div style={{ fontSize: 12 }}>首次加载约 1~2 秒，将自动按 S6棘轮 策略标注 B/S 点位</div>
         </main>
       ) : loadError && orderedAnalyses.length === 0 ? (
         <main className="empty-state">
@@ -1490,7 +1490,7 @@ export function App() {
               <div className="panel">
                 <div className="panel-header">
                   <h3 className="panel-title">
-                    S5-Pro × R4-Reserve 历史 B/S 触发明细
+                    S6棘轮 历史 B/S 触发明细
                     <span className="badge badge-neutral mono">
                       共 {selectedAnalysis.dailyMarkers.length} 次 · 成T 浅{selectedAnalysis.stats.shallowTCount}/深
                       {selectedAnalysis.stats.deepTCount} · R4调仓 {selectedAnalysis.stats.r4RebalanceCount}次
@@ -1529,9 +1529,9 @@ export function App() {
                             <td>
                               <span
                                 className={`badge ${
-                                  m.kind === 'B_S5'
+                                  m.kind === 'B_S6'
                                     ? 'badge-buy-soft'
-                                    : m.kind === 'S_S5'
+                                    : m.kind === 'S_S6'
                                       ? 'badge-sell-soft'
                                       : m.kind === 'B_R4'
                                         ? 'badge-r4-buy'
@@ -1635,7 +1635,7 @@ export function App() {
                 if (hasUnloaded) {
                   void loadMissingBundles(normalizedNext.stocks, false);
                 }
-                notify('已更新 S5-Pro × R4 策略规则');
+                notify('已更新 S6棘轮 策略规则');
               }}
               onApplySyncedPayload={handleApplySyncedPayload}
               cacheBootSummary={cacheBootSummary}

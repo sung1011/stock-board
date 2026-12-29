@@ -143,7 +143,7 @@ export function PortfolioSettingsModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `s5-pro-r4-portfolio-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `s6-ratchet-portfolio-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -172,12 +172,12 @@ export function PortfolioSettingsModal({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="S5-Pro × R4 策略配置"
+        aria-label="S6棘轮 策略配置"
       >
         <div className="panel-header">
           <h2 className="panel-title">
             <SlidersHorizontal size={15} style={{ color: 'var(--cfg-strategy-color)' }} />
-            S5-Pro × R4 策略配置
+            S6棘轮 策略配置
             <span className="cfg-badge strategy">
               <span className="cfg-dot strategy" />
               仅策略
@@ -227,7 +227,7 @@ export function PortfolioSettingsModal({
                 <div className="cfg-zone-head">
                   <span className="cfg-zone-title">
                     <span className="cfg-dot strategy" />
-                    S5-Pro × R4-Reserve 全局规则阈值
+                    S6棘轮 全局规则阈值
                   </span>
                   <span className="cfg-zone-hint">绝不改动个人现金与持仓股数</span>
                 </div>
@@ -268,7 +268,7 @@ export function PortfolioSettingsModal({
                 </div>
 
                 <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  S5-Pro 四阶宽漏斗步长（%）
+                  S6棘轮 四阶宽漏斗步长（%）
                 </div>
                 <div className="form-grid settings-grid-4">
                   {[0, 1, 2, 3].map((idx) => (

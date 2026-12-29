@@ -8,7 +8,7 @@ import {
   findEntryBarIndex,
   runBacktestFromDate,
 } from './backtest';
-import { enrichDailyBars } from './s5ProR4';
+import { enrichDailyBars } from './s6Ratchet';
 
 function makeSyntheticSeries(closes: number[], divIndex?: number, divAmt = 0): DailyBar[] {
   const start = Date.UTC(2025, 0, 2);
@@ -31,7 +31,7 @@ function makeSyntheticSeries(closes: number[], divIndex?: number, divAmt = 0): D
   });
 }
 
-describe('Point-in-time S5-Pro × R4 Backtest Engine', () => {
+describe('Point-in-time S6棘轮 Backtest Engine', () => {
   it('simulates initial base entry, L1 buy + shallow take-profit sell, and cash dividend credit', () => {
     // 65 warmup flat bars at 50 -> entry at bar 65 -> drop to 47.5 (hits L1=48.48) -> bounce to 50.5 (hits +4% S) -> ex-div 2.0
     const closes = [
@@ -76,7 +76,7 @@ describe('Point-in-time S5-Pro × R4 Backtest Engine', () => {
     expect(result!.realizedTPnl).toBeGreaterThan(800);
     expect(result!.finalTShares).toBe(0);
     expect(result!.equityCurve.length).toBe(enriched.length - 65);
-    expect(result!.trades.map((t) => t.kind)).toEqual(['INIT_BASE', 'B_S5', 'S_SHALLOW', 'DIVIDEND']);
+    expect(result!.trades.map((t) => t.kind)).toEqual(['INIT_BASE', 'B_S6', 'S_SHALLOW', 'DIVIDEND']);
   });
 
   it('executes deep L3 sell-3-keep-1 when cash >= cashFloor and switches to full-sell when cash < cashFloor', () => {
@@ -264,7 +264,7 @@ describe('Point-in-time S5-Pro × R4 Backtest Engine', () => {
     expect(truncated!.shallowSellCount).toBe(0);
     expect(truncated!.dividendCount).toBe(0);
     expect(truncated!.finalTShares).toBe(500);
-    expect(truncated!.trades.map((t) => t.kind)).toEqual(['INIT_BASE', 'B_S5']);
+    expect(truncated!.trades.map((t) => t.kind)).toEqual(['INIT_BASE', 'B_S6']);
 
     // Invalid range: endDate equal to or earlier than entryDate returns null
     const equalRange = runBacktestFromDate(

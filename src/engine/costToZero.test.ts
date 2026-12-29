@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
-import { analyzeStock } from './s5ProR4';
+import { analyzeStock } from './s6Ratchet';
 import { buildPortfolioCostToZeroReport, computeStockCostToZero } from './costToZero';
 import type {
   DailyBar,
@@ -129,7 +129,7 @@ describe('costToZero engine', () => {
         date: '2026-07-01',
         code: '601318',
         name: '中国平安',
-        kind: 'SELL_S5',
+        kind: 'SELL_S6',
         tier: 2,
         price: 54,
         shares: 1000,

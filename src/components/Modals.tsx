@@ -298,7 +298,7 @@ export function PaidFeatureModal({ target, onBack, onClose }: PaidFeatureModalPr
                 已开放
               </span>
               <span>
-                平安 + 招行完整 S5-Pro × R4-Reserve 策略看盘、实时挂单、实盘记账、10 年压力回测、沙盘推演、性价比雷达与含息含 T 成本归零。
+                平安 + 招行完整 S6棘轮 策略看盘、实时挂单、实盘记账、10 年压力回测、沙盘推演、性价比雷达与含息含 T 成本归零。
               </span>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
@@ -442,7 +442,7 @@ export function MorningReportModal({ reportText, onClose }: MorningReportModalPr
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="08:40 早盘一键挂单报告">
         <div className="panel-header">
-          <h2 className="panel-title">每日 08:40 早盘挂单助手（S5-Pro × R4-Reserve）</h2>
+          <h2 className="panel-title">每日 08:40 早盘挂单助手（S6棘轮）</h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
@@ -475,17 +475,17 @@ export function StrategySpecModal({ onClose }: { onClose: () => void }) {
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="S5-Pro × R4 策略说明书"
+        aria-label="S6棘轮 策略说明书"
       >
         <div className="panel-header">
-          <h2 className="panel-title">S5-Pro × R4-Reserve 策略完整说明书与执行铁律</h2>
+          <h2 className="panel-title">S6棘轮 策略完整说明书与执行铁律</h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
         </div>
         <div className="modal-body" style={{ fontSize: 12.5, lineHeight: 1.65 }}>
           <div className="diag-box r4-buy">
-            <strong>核心思想：</strong>宏观用「干净年度股息率」管底仓（牛市山顶敢减、深熊谷底先留救命子弹再加），微观用「S5-Pro 宽漏斗」做波段（平时高抛低吸，大跌绝不抢占 L4 救命钱）。
+            <strong>核心思想：</strong>宏观用「干净年度股息率」管底仓（牛市山顶敢减、深熊谷底先留救命子弹再加），微观用「S6棘轮 宽漏斗」做波段（平时高抛低吸，大跌绝不抢占 L4 救命钱）。
           </div>
 
           <div>
@@ -493,14 +493,14 @@ export function StrategySpecModal({ onClose }: { onClose: () => void }) {
             <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
               <li><strong>干净年度股息率口径</strong>：平安与招行（2026年起改为一年两次）按最新完整年度 <strong>2 次真实派息</strong>求和，杜绝简单 365 日滚动因除息日微移或年报+中报重叠导致的股息率虚高。</li>
               <li><strong>过热泡沫区（DY &lt; 3.2%）</strong>：单股目标底仓降至 <strong>15%</strong>，锁住牛市利润。</li>
-              <li><strong>合理震荡区（3.2% ~ 5.0%）</strong>：底仓维持不动吃息，正常跑 S5-Pro 做 T。</li>
+              <li><strong>合理震荡区（3.2% ~ 5.0%）</strong>：底仓维持不动吃息，正常跑 S6棘轮 做 T。</li>
               <li><strong>深熊黄金坑（DY ≥ 5.0%）</strong>：目标底仓推高至 <strong>40%</strong>，但必须先从共享现金池扣除<strong>所有在途马丁（tier 1~3）剩余档位救命子弹</strong>，仅动用富余现金加底仓，绝不抢占 L4 救命钱。</li>
               <li><strong>防折腾缓冲</strong>：仅当实际底仓市值偏离目标 <strong>±15% 以上</strong> 且安全可用调仓金额 <strong>≥ 1 万元</strong> 时执行。</li>
             </ul>
           </div>
 
           <div>
-            <strong>二、S5-Pro 四阶宽漏斗马丁（1-1-2-3 配比）</strong>
+            <strong>二、S6棘轮 四阶宽漏斗马丁（1-1-2-3 配比）</strong>
             <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
               <li>
                 <strong>宽漏斗步长</strong>：L1 <span className="mono">-4.0%</span> (1格·场内现金) → L2{' '}
@@ -569,11 +569,11 @@ export function InstallPwaModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <img
               src="./apple-touch-icon.png"
-              alt="S5-Pro 看盘应用图标"
+              alt="S6棘轮 看盘应用图标"
               style={{ width: 56, height: 56, borderRadius: 13, flexShrink: 0, boxShadow: 'var(--shadow-md)' }}
             />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>S5-Pro × R4 策略看盘</div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>S6棘轮 策略看盘</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 添加到桌面后将以独立全屏 App 运行，支持离线快速打开与本地保存持仓。
               </div>

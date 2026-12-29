@@ -63,15 +63,15 @@ function makeEntryId(prefix: string): string {
  * - Broker commission: 0.015% (万1.5), minimum 5 RMB
  * - Stamp duty (sell only): 0.05% (万5)
  */
-export function estimateAShareTradeFee(kind: 'BUY_S5' | 'SELL_S5', grossAmount: number): number {
+export function estimateAShareTradeFee(kind: 'BUY_S6' | 'SELL_S6', grossAmount: number): number {
   if (!Number.isFinite(grossAmount) || grossAmount <= 0) return 0;
   const commission = Math.max(5, grossAmount * 0.00015);
-  const stampDuty = kind === 'SELL_S5' ? grossAmount * 0.0005 : 0;
+  const stampDuty = kind === 'SELL_S6' ? grossAmount * 0.0005 : 0;
   return round2(commission + stampDuty);
 }
 
 /**
- * Applies a confirmed S5-Pro buy fill to portfolio config and produces a reversible journal entry.
+ * Applies a confirmed S6棘轮 buy fill to portfolio config and produces a reversible journal entry.
  */
 export function applyQuickBuyToConfig(
   config: PortfolioConfig,
@@ -99,7 +99,7 @@ export function applyQuickBuyToConfig(
     date,
     code: pos.code,
     name: draft.name || pos.name,
-    kind: 'BUY_S5',
+    kind: 'BUY_S6',
     tier: draft.tier,
     price: round2(draft.price),
     shares: draft.shares,
@@ -135,7 +135,7 @@ export function applyQuickBuyToConfig(
 }
 
 /**
- * Applies a confirmed S5-Pro take-profit sell (100% full sell or 卖三留一) to portfolio config
+ * Applies a confirmed S6棘轮 take-profit sell (100% full sell or 卖三留一) to portfolio config
  * and produces a reversible journal entry with net realized P&L.
  */
 export function applyQuickSellToConfig(
@@ -165,7 +165,7 @@ export function applyQuickSellToConfig(
     date,
     code: pos.code,
     name: draft.name || pos.name,
-    kind: 'SELL_S5',
+    kind: 'SELL_S6',
     tier: pos.tier,
     price: round2(draft.price),
     shares: draft.sellShares,
@@ -316,9 +316,9 @@ export function summarizeTradeJournal(journal: TradeJournalEntry[]): TradeJourna
 
   for (const e of journal) {
     totalFees += e.fee;
-    if (e.kind === 'BUY_S5') {
+    if (e.kind === 'BUY_S6') {
       buyCount++;
-    } else if (e.kind === 'SELL_S5') {
+    } else if (e.kind === 'SELL_S6') {
       sellCount++;
       keptBaseShares += e.keepShares;
       if (e.realizedPnl !== null) realizedTPnl += e.realizedPnl;

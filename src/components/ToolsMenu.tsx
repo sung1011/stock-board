@@ -262,7 +262,7 @@ export function ToolsMenu({
               </span>
               <span className="tools-item-body">
                 <span className="tools-item-title">策略说明书</span>
-                <span className="tools-item-desc">S5-Pro × R4-Reserve 完整参数与执行铁律</span>
+                <span className="tools-item-desc">S6棘轮 完整参数与执行铁律</span>
               </span>
             </button>
 

@@ -1,7 +1,7 @@
 import type { SectorIntradaySeries, SectorQuote } from '../types/sector';
 import type { BondYieldPoint, DailyBar, LiveQuote, StockMarketBundle } from '../types/stock';
 
-const DB_NAME = 's5_stock_board_cache';
+const DB_NAME = 's6_stock_board_cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'kv';
 export const CACHE_SCHEMA_VERSION = 1;

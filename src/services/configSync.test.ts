@@ -20,7 +20,7 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
       startDate: '2025-07-24',
       endDate: null,
     });
-    expect(token.startsWith('S5SYNC1:') || token.startsWith('S5SYNC0:')).toBe(true);
+    expect(token.startsWith('S6SYNC1:') || token.startsWith('S6SYNC0:')).toBe(true);
     // Compact token stays well within easy-to-scan QR capacity
     expect(token.length).toBeLessThan(650);
 
@@ -37,6 +37,11 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
 
     const decodedFromUrl = await decodeSyncToken(url);
     expect(decodedFromUrl.config).toEqual(decodedFromToken.config);
+
+    // Backward compatibility: legacy S5SYNC1:/S5SYNC0: tokens must still decode cleanly
+    const legacyToken = token.replace(/^S6SYNC/, 'S5SYNC');
+    const decodedLegacy = await decodeSyncToken(legacyToken);
+    expect(decodedLegacy.config).toEqual(decodedFromToken.config);
   });
 
   it('rejects malformed sync tokens safely', async () => {

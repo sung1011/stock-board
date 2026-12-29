@@ -1,7 +1,7 @@
 export type PendingViewMode = 'single' | 'grid' | 'radar' | 'sectors';
 
-const CHUNK_RELOAD_STORAGE_KEY = 's5_chunk_reload_at';
-const PENDING_VIEW_MODE_KEY = 's5_pending_view_mode';
+const CHUNK_RELOAD_STORAGE_KEY = 's6_chunk_reload_at';
+const PENDING_VIEW_MODE_KEY = 's6_pending_view_mode';
 const RELOAD_COOLDOWN_MS = 60_000;
 const VERSION_CHECK_TIMEOUT_MS = 4_000;
 

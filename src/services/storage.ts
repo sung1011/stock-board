@@ -1,6 +1,7 @@
 import {
   DEFAULT_PORTFOLIO,
   DEFAULT_STRATEGY_PARAMS,
+  LEGACY_STORAGE_KEY,
   MAX_HOLDINGS,
   STORAGE_KEY,
   enforceCoreHoldings,
@@ -17,10 +18,13 @@ import type {
   PortfolioConfig,
   StockPosition,
   TradeJournalEntry,
+  TradeJournalKind,
 } from '../types/stock';
 
-const ALERT_SETTINGS_KEY = 's5_pro_r4_alert_settings_v1';
-const ALERT_RECORDS_KEY = 's5_pro_r4_alert_records_v1';
+const ALERT_SETTINGS_KEY = 's6_ratchet_alert_settings_v1';
+const LEGACY_ALERT_SETTINGS_KEY = 's5_pro_r4_alert_settings_v1';
+const ALERT_RECORDS_KEY = 's6_ratchet_alert_records_v1';
+const LEGACY_ALERT_RECORDS_KEY = 's5_pro_r4_alert_records_v1';
 
 export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   enabled: true,
@@ -28,6 +32,12 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   browserNotifyEnabled: false,
   tailConfirmReminder: true,
 };
+
+function getItemWithLegacyFallback(primaryKey: string, legacyKey?: string): string | null {
+  const current = window.localStorage.getItem(primaryKey);
+  if (current !== null) return current;
+  return legacyKey ? window.localStorage.getItem(legacyKey) : null;
+}
 
 function parseNonNegativeNumber(value: unknown, fallback: number): number {
   if (value === undefined || value === null || value === '') return fallback;
@@ -37,7 +47,7 @@ function parseNonNegativeNumber(value: unknown, fallback: number): number {
 
 export function loadPortfolioConfig(): PortfolioConfig {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = getItemWithLegacyFallback(STORAGE_KEY, LEGACY_STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_PORTFOLIO);
     const parsed = JSON.parse(raw) as Partial<PortfolioConfig>;
     if (!Array.isArray(parsed.stocks) || parsed.stocks.length === 0) {
@@ -139,11 +149,12 @@ export function getSystemTheme(): 'light' | 'dark' {
   return 'light';
 }
 
-const THEME_OVERRIDE_KEY = 's5_theme_override';
+const THEME_OVERRIDE_KEY = 's6_theme_override';
+const LEGACY_THEME_OVERRIDE_KEY = 's5_theme_override';
 
 export function loadSavedThemeOverride(): 'light' | 'dark' | null {
   try {
-    const saved = window.localStorage.getItem(THEME_OVERRIDE_KEY);
+    const saved = getItemWithLegacyFallback(THEME_OVERRIDE_KEY, LEGACY_THEME_OVERRIDE_KEY);
     if (saved === 'dark' || saved === 'light') return saved;
   } catch {
     // ignore
@@ -165,7 +176,7 @@ export function saveThemePreference(theme: 'light' | 'dark'): void {
 
 export function loadAlertSettings(): AlertSettings {
   try {
-    const raw = window.localStorage.getItem(ALERT_SETTINGS_KEY);
+    const raw = getItemWithLegacyFallback(ALERT_SETTINGS_KEY, LEGACY_ALERT_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_ALERT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AlertSettings>;
     return {
@@ -187,7 +198,7 @@ export function saveAlertSettings(settings: AlertSettings): void {
 
 export function loadAlertRecords(): AlertRecord[] {
   try {
-    const raw = window.localStorage.getItem(ALERT_RECORDS_KEY);
+    const raw = getItemWithLegacyFallback(ALERT_RECORDS_KEY, LEGACY_ALERT_RECORDS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as AlertRecord[]).slice(0, 50) : [];
@@ -204,14 +215,18 @@ export function saveAlertRecords(records: AlertRecord[]): void {
   }
 }
 
-const SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
-const BACKTEST_RANGE_KEY = 's5_pro_r4_backtest_range_v1';
-const TRADE_JOURNAL_KEY = 's5_pro_r4_trade_journal_v1';
-const CASH_INPUT_PREFS_KEY = 's5_pro_r4_cash_input_prefs_v1';
+const SEEN_RELEASE_KEY = 's6_ratchet_seen_release_v1';
+const LEGACY_SEEN_RELEASE_KEY = 's5_pro_r4_seen_release_v1';
+const BACKTEST_RANGE_KEY = 's6_ratchet_backtest_range_v1';
+const LEGACY_BACKTEST_RANGE_KEY = 's5_pro_r4_backtest_range_v1';
+const TRADE_JOURNAL_KEY = 's6_ratchet_trade_journal_v1';
+const LEGACY_TRADE_JOURNAL_KEY = 's5_pro_r4_trade_journal_v1';
+const CASH_INPUT_PREFS_KEY = 's6_ratchet_cash_input_prefs_v1';
+const LEGACY_CASH_INPUT_PREFS_KEY = 's5_pro_r4_cash_input_prefs_v1';
 
 export function loadCashPoolInputPrefs(): CashPoolInputPrefs {
   try {
-    const raw = window.localStorage.getItem(CASH_INPUT_PREFS_KEY);
+    const raw = getItemWithLegacyFallback(CASH_INPUT_PREFS_KEY, LEGACY_CASH_INPUT_PREFS_KEY);
     if (!raw) return { ...DEFAULT_CASH_POOL_INPUT_PREFS };
     const parsed = JSON.parse(raw) as Partial<CashPoolInputPrefs>;
     const mode: CashPoolInputMode =
@@ -253,7 +268,7 @@ export interface PersistedBacktestRange {
 
 export function loadBacktestRange(): PersistedBacktestRange | null {
   try {
-    const raw = window.localStorage.getItem(BACKTEST_RANGE_KEY);
+    const raw = getItemWithLegacyFallback(BACKTEST_RANGE_KEY, LEGACY_BACKTEST_RANGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedBacktestRange>;
     if (typeof parsed.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.startDate)) {
@@ -279,15 +294,25 @@ export function saveBacktestRange(range: PersistedBacktestRange): void {
   }
 }
 
+function normalizeJournalKind(kind: unknown): TradeJournalKind {
+  if (kind === 'BUY_S6' || kind === 'BUY_S5') return 'BUY_S6';
+  if (kind === 'SELL_S6' || kind === 'SELL_S5') return 'SELL_S6';
+  return 'EX_DIV_ADJUST';
+}
+
 export function loadTradeJournal(): TradeJournalEntry[] {
   try {
-    const raw = window.localStorage.getItem(TRADE_JOURNAL_KEY);
+    const raw = getItemWithLegacyFallback(TRADE_JOURNAL_KEY, LEGACY_TRADE_JOURNAL_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return (parsed as TradeJournalEntry[])
       .filter((e) => Boolean(e && typeof e.id === 'string' && typeof e.code === 'string'))
-      .slice(0, 200);
+      .slice(0, 200)
+      .map((e) => ({
+        ...e,
+        kind: normalizeJournalKind(e.kind),
+      }));
   } catch {
     return [];
   }
@@ -303,7 +328,7 @@ export function saveTradeJournal(entries: TradeJournalEntry[]): void {
 
 export function loadSeenReleaseVersion(): string | null {
   try {
-    return window.localStorage.getItem(SEEN_RELEASE_KEY);
+    return getItemWithLegacyFallback(SEEN_RELEASE_KEY, LEGACY_SEEN_RELEASE_KEY);
   } catch {
     return null;
   }
@@ -320,15 +345,28 @@ export function saveSeenReleaseVersion(version: string): void {
 export function clearAllLocalStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.removeItem('s5_theme');
-    window.localStorage.removeItem(THEME_OVERRIDE_KEY);
-    window.localStorage.removeItem(ALERT_SETTINGS_KEY);
-    window.localStorage.removeItem(ALERT_RECORDS_KEY);
-    window.localStorage.removeItem(SEEN_RELEASE_KEY);
-    window.localStorage.removeItem(BACKTEST_RANGE_KEY);
-    window.localStorage.removeItem(TRADE_JOURNAL_KEY);
-    window.localStorage.removeItem(CASH_INPUT_PREFS_KEY);
+    const keysToRemove = [
+      STORAGE_KEY,
+      LEGACY_STORAGE_KEY,
+      's5_theme',
+      THEME_OVERRIDE_KEY,
+      LEGACY_THEME_OVERRIDE_KEY,
+      ALERT_SETTINGS_KEY,
+      LEGACY_ALERT_SETTINGS_KEY,
+      ALERT_RECORDS_KEY,
+      LEGACY_ALERT_RECORDS_KEY,
+      SEEN_RELEASE_KEY,
+      LEGACY_SEEN_RELEASE_KEY,
+      BACKTEST_RANGE_KEY,
+      LEGACY_BACKTEST_RANGE_KEY,
+      TRADE_JOURNAL_KEY,
+      LEGACY_TRADE_JOURNAL_KEY,
+      CASH_INPUT_PREFS_KEY,
+      LEGACY_CASH_INPUT_PREFS_KEY,
+    ];
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
   } catch {
     // ignore
   }
@@ -340,7 +378,7 @@ export async function clearPwaCacheStorage(): Promise<void> {
     const keys = await caches.keys();
     await Promise.all(
       keys
-        .filter((k) => k.startsWith('s5-stock-board'))
+        .filter((k) => k.startsWith('s6-stock-board') || k.startsWith('s5-stock-board'))
         .map((k) => caches.delete(k)),
     );
   } catch {

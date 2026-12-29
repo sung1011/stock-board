@@ -209,7 +209,7 @@ export const SHENWAN_SECTORS: SectorDefinition[] = [
 ];
 
 /**
- * Curated high-liquidity dividend, cross-asset (R4/S5-Pro complements), and hot theme ETFs/indices.
+ * Curated high-liquidity dividend, cross-asset (R4/S6棘轮 complements), and hot theme ETFs/indices.
  * All codes verified live on Tencent qt.gtimg.cn & web.ifzq.gtimg.cn.
  */
 export const THEME_SECTORS: SectorDefinition[] = [

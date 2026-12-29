@@ -92,7 +92,7 @@ export function MiniStockChart({ analysis, timeframe, theme, onSelect }: MiniSto
         time: m.time as Time,
         position: m.kind.startsWith('B') ? 'belowBar' : 'aboveBar',
         shape: m.kind.startsWith('B') ? 'arrowUp' : 'arrowDown',
-        color: m.kind === 'B_S5' ? buyColor : m.kind === 'S_S5' ? sellColor : '#0f766e',
+        color: m.kind === 'B_S6' ? buyColor : m.kind === 'S_S6' ? sellColor : '#0f766e',
         text: m.shortLabel,
         size: 0.9,
       }));

@@ -2,8 +2,13 @@ import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS } from '../con
 import type { PortfolioConfig, StockPosition } from '../types/stock';
 import type { PersistedBacktestRange } from './storage';
 
-const PREFIX_DEFLATE = 'S5SYNC1:';
-const PREFIX_PLAIN = 'S5SYNC0:';
+const PREFIX_DEFLATE = 'S6SYNC1:';
+const PREFIX_PLAIN = 'S6SYNC0:';
+const LEGACY_PREFIX_DEFLATE = 'S5SYNC1:';
+const LEGACY_PREFIX_PLAIN = 'S5SYNC0:';
+
+const DEFLATE_PREFIXES = [PREFIX_DEFLATE, LEGACY_PREFIX_DEFLATE] as const;
+const ALL_SYNC_PREFIXES = [PREFIX_DEFLATE, PREFIX_PLAIN, LEGACY_PREFIX_DEFLATE, LEGACY_PREFIX_PLAIN] as const;
 
 export interface CrossDeviceSyncPayload {
   v: 1;
@@ -275,18 +280,19 @@ export async function encodeSyncToken(
 }
 
 /**
- * Extracts a sync token from a URL hash (e.g. `#sync=S5SYNC1:...`) or pasted full URL/token string.
+ * Extracts a sync token from a URL hash (e.g. `#sync=S6SYNC1:...`) or pasted full URL/token string.
+ * Supports both current S6SYNC* tokens and legacy S5SYNC* tokens for seamless upgrades.
  */
 export function extractSyncToken(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith(PREFIX_DEFLATE) || trimmed.startsWith(PREFIX_PLAIN)) {
+  if (ALL_SYNC_PREFIXES.some((p) => trimmed.startsWith(p))) {
     return trimmed;
   }
   const hashIdx = trimmed.indexOf('#sync=');
   if (hashIdx >= 0) {
     const raw = decodeURIComponent(trimmed.slice(hashIdx + 6).split('&')[0]);
-    if (raw.startsWith(PREFIX_DEFLATE) || raw.startsWith(PREFIX_PLAIN)) {
+    if (ALL_SYNC_PREFIXES.some((p) => raw.startsWith(p))) {
       return raw;
     }
   }
@@ -294,19 +300,21 @@ export function extractSyncToken(input: string): string | null {
 }
 
 /**
- * Decodes either a sync token (`S5SYNC1:...` / `S5SYNC0:...`) or full sync URL back into a validated payload.
+ * Decodes either a sync token (`S6SYNC1:...` / `S6SYNC0:...`, plus legacy `S5SYNC*`) or full sync URL back into a validated payload.
  */
 export async function decodeSyncToken(input: string): Promise<CrossDeviceSyncPayload> {
   const token = extractSyncToken(input);
   if (!token) {
-    throw new Error('无法识别的同步口令（应以 S5SYNC1: 或 S5SYNC0: 开头）');
+    throw new Error('无法识别的同步口令（应以 S6SYNC1: 或 S6SYNC0: 开头）');
   }
   let jsonBytes: Uint8Array;
-  if (token.startsWith(PREFIX_DEFLATE)) {
-    const compressed = base64UrlToBytes(token.slice(PREFIX_DEFLATE.length));
+  const matchedDeflate = DEFLATE_PREFIXES.find((p) => token.startsWith(p));
+  if (matchedDeflate) {
+    const compressed = base64UrlToBytes(token.slice(matchedDeflate.length));
     jsonBytes = await decompressDeflateRaw(compressed);
   } else {
-    jsonBytes = base64UrlToBytes(token.slice(PREFIX_PLAIN.length));
+    const matchedPlain = ALL_SYNC_PREFIXES.find((p) => token.startsWith(p)) ?? PREFIX_PLAIN;
+    jsonBytes = base64UrlToBytes(token.slice(matchedPlain.length));
   }
   const jsonStr = new TextDecoder().decode(jsonBytes);
   return normalizeSyncPayload(JSON.parse(jsonStr));

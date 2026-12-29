@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
 import type { DailyBar, DividendRecord } from '../types/stock';
-import { enrichDailyBars } from './s5ProR4';
+import { enrichDailyBars } from './s6Ratchet';
 import { runRollingWindowAudit } from './rollingAudit';
 
 function makeMultiYearSyntheticBars(totalTradingDays: number): {

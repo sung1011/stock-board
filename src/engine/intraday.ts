@@ -101,7 +101,7 @@ export interface IntradayLevelVisibility {
 }
 
 /**
- * Decides which S5-Pro price levels fall comfortably inside the intraday chart's visual band
+ * Decides which S6棘轮 price levels fall comfortably inside the intraday chart's visual band
  * so deep L3/L4 wide-funnel targets (-18% ~ -41%) do not squash the intraday price curve.
  */
 export function selectVisibleIntradayLevels(

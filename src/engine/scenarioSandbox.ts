@@ -1,5 +1,5 @@
 import type { StockAnalysis, StrategyParams } from '../types/stock';
-import { buildLadderLevels } from './s5ProR4';
+import { buildLadderLevels } from './s6Ratchet';
 
 export type ScenarioScope = 'single' | 'portfolio';
 
@@ -104,7 +104,7 @@ export const DEFAULT_SCENARIO_CONFIG: ScenarioConfig = {
 };
 
 export type SandboxEventKind =
-  | 'B_S5'
+  | 'B_S6'
   | 'S_SHALLOW'
   | 'S_KEEP1'
   | 'S_FLOOR'
@@ -469,7 +469,7 @@ function computeReservedRescueForAll(
 /**
  * Forward What-If Scenario Sandbox Simulator starting from the user's ACTUAL live holdings,
  * locked ladder levels, and shared cash pool. Supports both single-stock and full-portfolio
- * correlated stress testing under exact S5-Pro × R4-Reserve rules.
+ * correlated stress testing under exact S6棘轮 rules.
  */
 export function runScenarioSandbox(
   analyses: StockAnalysis[],
@@ -566,7 +566,7 @@ export function runScenarioSandbox(
         S_KEEP1: 4,
         S_FLOOR: 4,
         S_SHALLOW: 4,
-        B_S5: 3,
+        B_S6: 3,
         B_R4: 2,
         S_R4: 2,
         DIVIDEND: 1,
@@ -626,7 +626,7 @@ export function runScenarioSandbox(
       }
     }
 
-    // 2. R4-Reserve Macro Base-Position Rebalance (before S5 intraday fills, respecting rescue reserves!)
+    // 2. R4-Reserve Macro Base-Position Rebalance (before S6棘轮 intraday fills, respecting rescue reserves!)
     if (config.enableR4Reserve) {
       const prevCloseMult = path[d - 1].closeMult;
       const portfolioEquityPrev =
@@ -715,7 +715,7 @@ export function runScenarioSandbox(
       }
     }
 
-    // 3. Per-stock S5-Pro Bear Breaker, Take-Profit Sell, Buy Ladder, and Ratchet
+    // 3. Per-stock S6棘轮 Bear Breaker, Take-Profit Sell, Buy Ladder, and Ratchet
     for (const st of states) {
       const o = st.p0 * bar.openMult;
       const h = st.p0 * bar.highMult;
@@ -856,7 +856,7 @@ export function runScenarioSandbox(
               day: d,
               code: st.code,
               name: st.name,
-              kind: 'B_S5',
+              kind: 'B_S6',
               badge: `B-L${nextLv}`,
               price: round2(fill),
               dyPct: fill > 0 ? round2((st.divTtm / fill) * 100) : 0,
@@ -867,7 +867,7 @@ export function runScenarioSandbox(
               detail: `触及 L${nextLv} 档（${params.mults[nextLv - 1]}格 · ${qty}股），摊薄后 T 均价 ${newAvg.toFixed(2)} 元`,
             });
             if (st.code === primaryState.code || config.scope === 'portfolio') {
-              markDayEvent('B_S5', `B${nextLv}`);
+              markDayEvent('B_S6', `B${nextLv}`);
             }
           } else {
             // Cash exhausted — record explicit shortfall so user sees exact funding gap!

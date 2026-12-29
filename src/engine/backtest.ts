@@ -1,9 +1,9 @@
 import type { EnrichedBar, StockPosition, StrategyParams } from '../types/stock';
-import { buildLadderLevels } from './s5ProR4';
+import { buildLadderLevels } from './s6Ratchet';
 
 export type BacktestTradeKind =
   | 'INIT_BASE'
-  | 'B_S5'
+  | 'B_S6'
   | 'S_SHALLOW'
   | 'S_KEEP1'
   | 'S_FLOOR'
@@ -217,7 +217,7 @@ export function findEntryBar(bars: EnrichedBar[], entryDate: string): EnrichedBa
 }
 
 /**
- * Runs a full S5-Pro × R4-Reserve point-in-time backtest between `entryDate` and `endDate` (default: latest bar),
+ * Runs a full S6棘轮 point-in-time backtest between `entryDate` and `endDate` (default: latest bar),
  * recording every trade, dividend, equity curve point, and Buy & Hold benchmark comparison.
  */
 export function runBacktestFromDate(
@@ -516,7 +516,7 @@ export function runBacktestFromDate(
             date: row.time,
             kind,
             badge: isFloor ? 'S·全卖' : 'S全卖',
-            title: isFloor ? `S5-Pro L${tier} 红线全卖回血` : `S5-Pro L${tier} 浅T止盈`,
+            title: isFloor ? `S6棘轮 L${tier} 红线全卖回血` : `S6棘轮 L${tier} 浅T止盈`,
             price: round2(fill),
             shares: sellable,
             amount: round2(gross),
@@ -551,7 +551,7 @@ export function runBacktestFromDate(
             date: row.time,
             kind: 'S_KEEP1',
             badge: 'S·留1',
-            title: `S5-Pro L${tier} 深T卖三留一`,
+            title: `S6棘轮 L${tier} 深T卖三留一`,
             price: round2(fill),
             shares: sellQty,
             amount: round2(gross),
@@ -595,14 +595,14 @@ export function runBacktestFromDate(
             tierBuyCounts[tier - 1] += 1;
             if (tier > maxTierReached) maxTierReached = tier;
           }
-          dayEvent = 'B_S5';
+          dayEvent = 'B_S6';
 
           trades.push({
             id: `buy-${row.time}-L${tier}`,
             date: row.time,
-            kind: 'B_S5',
+            kind: 'B_S6',
             badge: `B${tier}`,
-            title: `S5-Pro L${tier} 限价买入`,
+            title: `S6棘轮 L${tier} 限价买入`,
             price: round2(fill),
             shares: targetShares,
             amount: round2(gross),

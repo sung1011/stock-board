@@ -14,9 +14,9 @@ import {
   inferTierFromTShares,
   mapDailyMarkersToMonthly,
   mapDailyMarkersToWeekly,
-  simulateS5ProR4,
+  simulateS6Ratchet,
   splitTotalSharesToTier,
-} from './s5ProR4';
+} from './s6Ratchet';
 import type { DailyBar, DividendRecord, LiveQuote, RawKlineBar, StockMarketBundle, StockPosition } from '../types/stock';
 
 function makeDailySeries(prices: number[], startDate = '2025-01-02', divByIndex: Record<number, number> = {}): DailyBar[] {
@@ -43,7 +43,7 @@ function makeDailySeries(prices: number[], startDate = '2025-01-02', divByIndex:
   });
 }
 
-describe('S5-Pro × R4 Strategy Engine', () => {
+describe('S6棘轮 Strategy Engine', () => {
   it('computes exact Ping An and CMB 2026-12-25 TTM dividend and ladder levels matching Untitled0.ipynb Cell 10', () => {
     const paDivs: DividendRecord[] = [
       { exDate: '2026-09-10', cashPerShare: 0.98 },
@@ -181,7 +181,7 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(lowCashPlan.nextSell?.modeLabel).toBe('100%全卖复位');
   });
 
-  it('generates S5-Pro B/S markers across a dip-and-rebound cycle and maps them onto weekly bars', () => {
+  it('generates S6棘轮 B/S markers across a dip-and-rebound cycle and maps them onto weekly bars', () => {
     const prices: number[] = [];
     for (let i = 0; i < 70; i++) prices.push(50);
     // Drop 5% to trigger L1 (~48), then rebound +6% to trigger S (+4% TP)
@@ -189,7 +189,7 @@ describe('S5-Pro × R4 Strategy Engine', () => {
 
     const divs: DividendRecord[] = [{ exDate: '2025-01-15', cashPerShare: 2.3 }]; // DY ~ 4.6%
     const bars = enrichDailyBars(makeDailySeries(prices), divs);
-    const { markers, stats } = simulateS5ProR4(
+    const { markers, stats } = simulateS6Ratchet(
       bars,
       DEFAULT_PORTFOLIO.stocks[0],
       DEFAULT_STRATEGY_PARAMS,
@@ -198,8 +198,8 @@ describe('S5-Pro × R4 Strategy Engine', () => {
       2,
     );
 
-    expect(markers.some((m) => m.kind === 'B_S5' && m.tier === 1)).toBe(true);
-    expect(markers.some((m) => m.kind === 'S_S5')).toBe(true);
+    expect(markers.some((m) => m.kind === 'B_S6' && m.tier === 1)).toBe(true);
+    expect(markers.some((m) => m.kind === 'S_S6')).toBe(true);
     expect(stats.shallowTCount).toBeGreaterThanOrEqual(1);
 
     const weeklyBars: RawKlineBar[] = bars.filter((_, idx) => idx % 5 === 4 || idx === bars.length - 1);
@@ -379,14 +379,14 @@ describe('S5-Pro × R4 Strategy Engine', () => {
 
     const mapped = mapDailyMarkersToMonthly(
       [
-        { time: '2025-05-08', kind: 'B_S5', shortLabel: 'B1', title: 'L1', rawPrice: 51, qfqPrice: 51, detail: 'L1' },
-        { time: '2025-05-19', kind: 'B_S5', shortLabel: 'B2', title: 'L2', rawPrice: 48, qfqPrice: 48, detail: 'L2' },
-        { time: '2025-05-27', kind: 'S_S5', shortLabel: 'S', title: 'S', rawPrice: 53, qfqPrice: 53, detail: 'S' },
+        { time: '2025-05-08', kind: 'B_S6', shortLabel: 'B1', title: 'L1', rawPrice: 51, qfqPrice: 51, detail: 'L1' },
+        { time: '2025-05-19', kind: 'B_S6', shortLabel: 'B2', title: 'L2', rawPrice: 48, qfqPrice: 48, detail: 'L2' },
+        { time: '2025-05-27', kind: 'S_S6', shortLabel: 'S', title: 'S', rawPrice: 53, qfqPrice: 53, detail: 'S' },
       ],
       merged,
     );
     expect(mapped).toHaveLength(2); // B1+B2 merged into 1 buy marker, S separate
-    expect(mapped.find((m) => m.kind === 'B_S5')?.shortLabel).toBe('B1/B2');
+    expect(mapped.find((m) => m.kind === 'B_S6')?.shortLabel).toBe('B1/B2');
   });
 
   it('computes clean annual dividends preventing 365D calendar drift and CMB 2026 double-counting (Colab Cell 9/10)', () => {
@@ -542,7 +542,7 @@ describe('S5-Pro × R4 Strategy Engine', () => {
       200000,
       ampleReserve,
     );
-    expect(report).toContain('S5-Pro × R4-Reserve');
+    expect(report).toContain('S6棘轮');
     expect(report).toContain('在途救命子弹预留');
     expect(report).toContain('L3+L4');
   });
@@ -605,7 +605,7 @@ describe('S5-Pro × R4 Strategy Engine', () => {
     expect(heldPlan.r4SellPrice).toBeCloseTo(85.31, 2);
   });
 
-  it('infers S5-Pro tier (0..4) from T-shares or broker total shares and estimates theoretical T avg cost', () => {
+  it('infers S6棘轮 tier (0..4) from T-shares or broker total shares and estimates theoretical T avg cost', () => {
     // Exact 1-1-2-3 cumulative grid milestones for Ping An (500/grid): 0, 500, 1000, 2000, 3500
     expect(inferTierFromTShares(0, 500)).toMatchObject({ tier: 0, grids: 0, exact: true });
     expect(inferTierFromTShares(500, 500)).toMatchObject({ tier: 1, grids: 1, exact: true });

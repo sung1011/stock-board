@@ -221,7 +221,7 @@ export function HoldingsRail({
       {/* Quick Signal Summary Card */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">S5×R4 纪律速查</h3>
+          <h3 className="panel-title">S6棘轮 纪律速查</h3>
           {onOpenSpec && (
             <button
               id="btn-rail-open-spec"

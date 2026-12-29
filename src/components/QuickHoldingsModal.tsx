@@ -16,7 +16,7 @@ import {
   estimateTheoreticalTAvgCost,
   inferTierFromTShares,
   splitTotalSharesToTier,
-} from '../engine/s5ProR4';
+} from '../engine/s6Ratchet';
 import { loadCashPoolInputPrefs, saveCashPoolInputPrefs } from '../services/storage';
 import type { PortfolioConfig, StockAnalysis, StockPosition } from '../types/stock';
 
@@ -424,7 +424,7 @@ export function QuickHoldingsModal({
                 onClose();
                 onOpenStrategySettings();
               }}
-              title="查看或修改 S5-Pro × R4 策略规则参数"
+              title="查看或修改 S6棘轮 策略规则参数"
             >
               <SlidersHorizontal size={12} />
               策略配置

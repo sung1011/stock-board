@@ -12,16 +12,16 @@ import {
 describe('Real Trade Journal, Ex-Dividend Adjustment & Undo Engine', () => {
   it('estimates standard A-share buy/sell commission and stamp duty accurately', () => {
     // Buy 27,155 RMB -> 0.015% = 4.07 -> clamped to 5.00 min commission
-    expect(estimateAShareTradeFee('BUY_S5', 27155)).toBe(5);
+    expect(estimateAShareTradeFee('BUY_S6', 27155)).toBe(5);
     // Buy 100,000 RMB -> 15.00
-    expect(estimateAShareTradeFee('BUY_S5', 100000)).toBe(15);
+    expect(estimateAShareTradeFee('BUY_S6', 100000)).toBe(15);
     // Sell 100,000 RMB -> 15.00 comm + 50.00 stamp = 65.00
-    expect(estimateAShareTradeFee('SELL_S5', 100000)).toBe(65);
+    expect(estimateAShareTradeFee('SELL_S6', 100000)).toBe(65);
   });
 
   it('records buy + sell (including 卖三留一), computes net P&L, and cleanly undoes latest entry', () => {
     const baseCfg = structuredClone(DEFAULT_PORTFOLIO);
-    const buyFee = estimateAShareTradeFee('BUY_S5', 54.31 * 500);
+    const buyFee = estimateAShareTradeFee('BUY_S6', 54.31 * 500);
     const buyRes = applyQuickBuyToConfig(baseCfg, {
       code: '601318',
       name: '中国平安',
@@ -42,7 +42,7 @@ describe('Real Trade Journal, Ex-Dividend Adjustment & Undo Engine', () => {
     expect(afterBuy.sharedCash).toBeCloseTo(baseCfg.sharedCash - (54.31 * 500 + buyFee), 2);
 
     // Sell with 100 shares kept (simulating keep-1 behavior)
-    const sellFee = estimateAShareTradeFee('SELL_S5', 56.5 * 400);
+    const sellFee = estimateAShareTradeFee('SELL_S6', 56.5 * 400);
     const sellRes = applyQuickSellToConfig(afterBuy, {
       code: '601318',
       name: '中国平安',
