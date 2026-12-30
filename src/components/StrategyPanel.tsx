@@ -4,15 +4,22 @@ import {
   ArrowUpCircle,
   Calculator,
   CalendarClock,
+  Check,
   Lock,
+  Pencil,
+  RotateCcw,
   Shield,
   ShieldAlert,
   Sparkles,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { LOCK_CORE_HOLDINGS } from '../config/defaults';
 import {
+  buildCustomBuyLevelPatch,
+  buildResetCustomLevelsPatch,
+  buildTierPresetPatch,
   estimateTheoreticalTAvgCost,
   inferTierFromTShares,
   splitTotalSharesToTier,
@@ -32,7 +39,8 @@ interface StrategyPanelProps {
   mults?: [number, number, number, number];
   canRemove: boolean;
   onUpdatePosition: (code: string, patch: Partial<StockPosition>) => void;
-  onQuickFillBuy: (code: string) => void;
+  onQuickSetTier?: (code: string, targetTier: 0 | 1 | 2 | 3 | 4) => void;
+  onQuickFillBuy: (code: string, tier?: 1 | 2 | 3 | 4) => void;
   onQuickFillSell: (code: string) => void;
   onOpenExDivAdjust: (code: string) => void;
   onOpenExDivStats?: (code: string) => void;
@@ -48,6 +56,7 @@ export function StrategyPanel({
   mults = [1, 1, 2, 3],
   canRemove,
   onUpdatePosition,
+  onQuickSetTier,
   onQuickFillBuy,
   onQuickFillSell,
   onOpenExDivAdjust,
@@ -58,6 +67,12 @@ export function StrategyPanel({
 }: StrategyPanelProps) {
   const { position, orderPlan, stats } = analysis;
   const [totalDraftState, setTotalDraftState] = useState<{ code: string; value: string } | null>(null);
+  const [costDraftState, setCostDraftState] = useState<{ code: string; value: string } | null>(null);
+  const [levelDraftState, setLevelDraftState] = useState<{
+    code: string;
+    idx: number;
+    value: string;
+  } | null>(null);
   const dyPct = orderPlan.dy * 100;
   // Gauge scale 0% .. 7.0%
   const gaugePos = Math.max(2, Math.min(98, (dyPct / 7.0) * 100));
@@ -75,6 +90,74 @@ export function StrategyPanel({
     position.tier > 0
       ? estimateTheoreticalTAvgCost(position.tier, orderPlan.levels, mults)
       : 0;
+  const editingInlineCost = costDraftState !== null && costDraftState.code === position.code;
+  const hasAnyCustomLevel = orderPlan.customLevelFlags.some(Boolean);
+
+  const commitCustomLevel = (idx: number, rawValue: string) => {
+    const trimmed = rawValue.trim();
+    let priceOrNull: number | null = null;
+    if (trimmed !== '') {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        priceOrNull = parsed;
+      } else {
+        setLevelDraftState(null);
+        return;
+      }
+    }
+    const patch = buildCustomBuyLevelPatch(
+      position,
+      idx as 0 | 1 | 2 | 3,
+      priceOrNull,
+      orderPlan.autoLevels,
+      mults,
+    );
+    onUpdatePosition(position.code, patch);
+    setLevelDraftState(null);
+  };
+
+  const resetAllCustomLevels = () => {
+    setLevelDraftState(null);
+    const patch = buildResetCustomLevelsPatch(position, orderPlan.autoLevels, mults);
+    onUpdatePosition(position.code, patch);
+  };
+
+  const applyTierSwitch = (targetTier: 0 | 1 | 2 | 3 | 4) => {
+    setTotalDraftState(null);
+    setCostDraftState(null);
+    if (onQuickSetTier) {
+      onQuickSetTier(position.code, targetTier);
+      return;
+    }
+    const patch = buildTierPresetPatch(
+      position,
+      targetTier,
+      orderPlan.levels,
+      orderPlan.anchorHigh,
+      mults,
+    );
+    onUpdatePosition(position.code, patch);
+  };
+
+  const commitInlineCost = () => {
+    if (!editingInlineCost || !costDraftState) return;
+    const parsed = Number(costDraftState.value);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const nextTShares =
+        position.tShares > 0
+          ? position.tShares
+          : Math.max(
+              100,
+              position.unitShares *
+                mults.slice(0, Math.max(1, position.tier)).reduce((a, b) => a + b, 0),
+            );
+      onUpdatePosition(position.code, {
+        tAvgCost: Math.round(parsed * 100) / 100,
+        tShares: nextTShares,
+      });
+    }
+    setCostDraftState(null);
+  };
 
   return (
     <aside className="strategy-rail" aria-label="S7棘轮 挂单与持仓配置">
@@ -136,6 +219,9 @@ export function StrategyPanel({
                 <span style={{ color: 'var(--buy-color)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <ArrowDownCircle size={14} />
                   限价买单 B-L{orderPlan.nextBuy.tier}
+                  {orderPlan.customLevelFlags[orderPlan.nextBuy.tier - 1] && (
+                    <span className="ladder-custom-tag">自定义</span>
+                  )}
                 </span>
                 <span className="mono" style={{ color: 'var(--buy-color)' }}>
                   {orderPlan.dividendNotice?.type === 'pre_record' && orderPlan.nextBuy.tier === 1
@@ -145,29 +231,23 @@ export function StrategyPanel({
                       : `距现价 -${(orderPlan.nextBuy.distancePct * 100).toFixed(2)}%`}
                 </span>
               </div>
-              <div className="order-action-detail mono">
-                <strong>{orderPlan.nextBuy.price.toFixed(2)} 元</strong> × {orderPlan.nextBuy.shares} 股 · 需{' '}
-                {(orderPlan.nextBuy.amount / 10000).toFixed(2)} 万
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  marginTop: 2,
-                }}
-              >
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  来源：{orderPlan.nextBuy.cashTierLabel}
-                </span>
+              <div className="order-action-price-row">
+                <div>
+                  <div className="order-action-price mono" style={{ color: 'var(--buy-color)' }}>
+                    {orderPlan.nextBuy.price.toFixed(2)} <span className="order-action-unit">元</span>
+                  </div>
+                  <div className="order-action-sub mono">
+                    配比 {mults[orderPlan.nextBuy.tier - 1] ?? 1} 格 · 参考 {orderPlan.nextBuy.shares}股 /{' '}
+                    {(orderPlan.nextBuy.amount / 10000).toFixed(2)}万
+                  </div>
+                </div>
                 <button
                   id="btn-quick-buy"
                   type="button"
                   className="btn btn-sm btn-buy"
-                  onClick={() => onQuickFillBuy(position.code)}
+                  onClick={() => onQuickFillBuy(position.code, orderPlan.nextBuy!.tier as 1 | 2 | 3 | 4)}
                 >
-                  记一笔 L{orderPlan.nextBuy.tier} 成交
+                  记 L{orderPlan.nextBuy.tier} 已买
                 </button>
               </div>
             </div>
@@ -177,13 +257,13 @@ export function StrategyPanel({
             </div>
           )}
 
-          {/* Active Sell Order Box */}
-          {orderPlan.nextSell ? (
+          {/* Active Sell Order Box (hidden when flat after reset — shows only new buy points) */}
+          {orderPlan.nextSell && (
             <div className="order-action-box sell-box">
               <div className="order-action-title">
                 <span style={{ color: 'var(--sell-color)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <ArrowUpCircle size={14} />
-                  止盈卖单 S (+{(orderPlan.nextSell.tpRate * 100).toFixed(1)}%)
+                  止盈卖单 S (+{(orderPlan.nextSell.tpRate * 100).toFixed(0)}%)
                 </span>
                 <span className="mono" style={{ color: 'var(--sell-color)' }}>
                   {orderPlan.nextSell.triggered
@@ -191,87 +271,267 @@ export function StrategyPanel({
                     : `距现价 +${(orderPlan.nextSell.distancePct * 100).toFixed(2)}%`}
                 </span>
               </div>
-              <div className="order-action-detail mono">
-                <strong>{orderPlan.nextSell.price.toFixed(2)} 元</strong> × {orderPlan.nextSell.sellShares} 股（
-                {orderPlan.nextSell.modeLabel}
-                {orderPlan.nextSell.keepShares > 0 ? `，留 ${orderPlan.nextSell.keepShares} 股转底仓` : ''}）
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  marginTop: 2,
-                }}
-              >
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  T仓均价 {position.tAvgCost.toFixed(2)} · {position.tShares} 股
-                </span>
+              <div className="order-action-price-row">
+                <div>
+                  <div className="order-action-price mono" style={{ color: 'var(--sell-color)' }}>
+                    {orderPlan.nextSell.price.toFixed(2)} <span className="order-action-unit">元</span>
+                  </div>
+                  <div className="order-action-sub mono">
+                    {orderPlan.nextSell.modeLabel}
+                    {orderPlan.nextSell.keepShares > 0 ? ' (卖75%留25%)' : ''}
+                  </div>
+                </div>
                 <button
                   id="btn-quick-sell"
                   type="button"
                   className="btn btn-sm btn-sell"
                   onClick={() => onQuickFillSell(position.code)}
                 >
-                  记一笔止盈复位
+                  记止盈复位
                 </button>
               </div>
-            </div>
-          ) : (
-            <div id="strategy-sell-preview" className="diag-box" style={{ color: 'var(--text-muted)' }}>
-              {orderPlan.previewSellPrice !== null && orderPlan.nextBuy ? (
-                <>
-                  当前机动 T 仓空仓，无需挂实盘卖单；若 B-L1 ({orderPlan.nextBuy.price.toFixed(2)}) 成交，预估{' '}
-                  <strong className="mono" style={{ color: 'var(--sell-color)' }}>
-                    +{(orderPlan.previewSellTpRate * 100).toFixed(0)}% 止盈价 {orderPlan.previewSellPrice.toFixed(2)} 元
-                  </strong>
-                  。
-                </>
-              ) : (
-                '当前机动 T 仓空仓，无需挂止盈卖单。'
-              )}
+
+              {/* Inline T-Avg-Cost Editor so price-first users never need to scroll down */}
+              <div className="order-action-foot">
+                {editingInlineCost ? (
+                  <form
+                    className="inline-cost-editor"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitInlineCost();
+                    }}
+                  >
+                    <span className="inline-cost-label">T均价</span>
+                    <input
+                      id="inp-inline-tcost"
+                      type="number"
+                      step={0.01}
+                      min={0.01}
+                      autoFocus
+                      className="input mono inline-cost-input"
+                      value={costDraftState.value}
+                      onChange={(e) => setCostDraftState({ code: position.code, value: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setCostDraftState(null);
+                      }}
+                    />
+                    <button type="submit" className="btn btn-sm btn-sell" title="保存 T 仓均价">
+                      <Check size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setCostDraftState(null)}
+                      title="取消"
+                    >
+                      <X size={11} />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    id="btn-inline-edit-tcost"
+                    type="button"
+                    className="inline-cost-chip mono"
+                    onClick={() =>
+                      setCostDraftState({
+                        code: position.code,
+                        value: position.tAvgCost > 0 ? position.tAvgCost.toFixed(2) : '',
+                      })
+                    }
+                    title="点击直接修改 T 仓均价，实时重算 S 止盈价（无需填股数）"
+                  >
+                    <span>
+                      T均价 <strong>{position.tAvgCost.toFixed(2)}</strong> 元
+                    </span>
+                    <Pencil size={10} />
+                  </button>
+                )}
+                <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  当前 L{position.tier} 档
+                </span>
+              </div>
             </div>
           )}
 
-          {/* Full 4-Tier Ladder Preview */}
+          {/* Direct 5-Step Tier Switcher (0 = Flat, L1..L4) */}
+          <div className="tier-stepper-block">
+            <div className="tier-stepper-head">
+              <span>当前已买档位（一键切换）</span>
+              <span className="mono" style={{ color: 'var(--text-faint)' }}>
+                历史成T 浅{stats.shallowTCount}/深{stats.deepTCount}
+              </span>
+            </div>
+            <div className="tier-stepper mono" role="group" aria-label="快捷切换当前已买档位">
+              {([0, 1, 2, 3, 4] as const).map((t) => {
+                const isActive = position.tier === t;
+                const isPassed = t > 0 && t < position.tier;
+                const isBlocked = t > orderPlan.maxTier && t > position.tier;
+                return (
+                  <button
+                    key={t}
+                    id={`btn-tier-step-${t}`}
+                    type="button"
+                    className={`tier-step-btn ${isActive ? 'active' : ''} ${isPassed ? 'passed' : ''} ${
+                      isBlocked ? 'gated' : ''
+                    }`}
+                    onClick={() => applyTierSwitch(t)}
+                    title={
+                      t === 0
+                        ? '一键复位为空仓（清空 T 仓与锁定高点，重新追踪 L1）'
+                        : `一键同步状态为已买至 L${t}（自动锁高点与估算 T 均价，无需填股数）`
+                    }
+                  >
+                    {t === 0 ? '空仓' : `L${t}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Interactive 4-Tier Ladder with Per-Tier Custom Buy Price Editing */}
           <div>
-            <div
-              style={{
-                fontSize: 11.5,
-                color: 'var(--text-muted)',
-                fontWeight: 600,
-                marginBottom: 6,
-                display: 'flex',
-                justifyContent: 'space-between',
-              }}
-            >
-              <span>四阶宽漏斗档位预览</span>
-              <span className="mono">历史成T 浅{stats.shallowTCount}/深{stats.deepTCount}</span>
+            <div className="ladder-header-row">
+              <span>四阶买点（点击价格可自定义）</span>
+              {hasAnyCustomLevel && (
+                <button
+                  id="btn-reset-custom-levels"
+                  type="button"
+                  className="ladder-reset-all-btn"
+                  onClick={resetAllCustomLevels}
+                  title="清空全部自定义买点，恢复 S7棘轮 公式价"
+                >
+                  <RotateCcw size={10} />
+                  恢复策略价
+                </button>
+              )}
             </div>
             <div className="ladder-table mono">
               {orderPlan.levels.map((lv, idx) => {
-                const lvNum = idx + 1;
+                const lvNum = (idx + 1) as 1 | 2 | 3 | 4;
                 const filled = idx < position.tier;
                 const blocked = lvNum > orderPlan.maxTier;
                 const isNext = idx === position.tier && !blocked;
-                const mult = [1, 1, 2, 3][idx];
-                const sh = position.unitShares * mult;
+                const isCustom = orderPlan.customLevelFlags[idx];
+                const autoLv = orderPlan.autoLevels[idx];
+                const mult = mults[idx] ?? [1, 1, 2, 3][idx];
                 const diffPct = orderPlan.lastPrice > 0 ? ((lv - orderPlan.lastPrice) / orderPlan.lastPrice) * 100 : 0;
+                const editingThisLevel =
+                  levelDraftState !== null &&
+                  levelDraftState.code === position.code &&
+                  levelDraftState.idx === idx;
 
                 return (
                   <div
                     key={lvNum}
-                    className={`ladder-row ${isNext ? 'next-active' : ''} ${filled ? 'filled' : ''} ${blocked ? 'blocked' : ''}`}
+                    className={`ladder-row ${isNext ? 'next-active' : ''} ${filled ? 'filled' : ''} ${
+                      blocked ? 'blocked' : ''
+                    } ${isCustom ? 'customized' : ''}`}
                   >
-                    <strong style={{ color: isNext ? 'var(--buy-color)' : undefined }}>L{lvNum}</strong>
-                    <span style={{ fontWeight: 600 }}>{lv.toFixed(2)}</span>
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {sh}股 ({mult}格)
+                    <strong className="ladder-tier-tag" style={{ color: isNext ? 'var(--buy-color)' : undefined }}>
+                      L{lvNum}
+                    </strong>
+
+                    <div className="ladder-price-cell">
+                      {editingThisLevel ? (
+                        <form
+                          className="ladder-price-editor"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            commitCustomLevel(idx, levelDraftState.value);
+                          }}
+                        >
+                          <input
+                            id={`inp-custom-level-${lvNum}`}
+                            type="number"
+                            step={0.01}
+                            min={0.01}
+                            autoFocus
+                            className="input mono ladder-price-input"
+                            value={levelDraftState.value}
+                            placeholder={autoLv.toFixed(2)}
+                            onChange={(e) =>
+                              setLevelDraftState({
+                                code: position.code,
+                                idx,
+                                value: e.target.value,
+                              })
+                            }
+                            onBlur={() => commitCustomLevel(idx, levelDraftState.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setLevelDraftState(null);
+                              }
+                            }}
+                          />
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            id={`btn-edit-level-${lvNum}`}
+                            type="button"
+                            className={`ladder-price-btn ${isCustom ? 'custom' : ''}`}
+                            onClick={() =>
+                              setLevelDraftState({
+                                code: position.code,
+                                idx,
+                                value: lv.toFixed(2),
+                              })
+                            }
+                            title={
+                              isCustom
+                                ? `已自定义 L${lvNum} 买点（策略默认 ${autoLv.toFixed(2)}），点击修改或清空恢复默认`
+                                : `点击自定义 L${lvNum} 买点价（当前策略自动价 ${autoLv.toFixed(2)}）`
+                            }
+                          >
+                            <span>{lv.toFixed(2)}</span>
+                            <Pencil size={9} className="ladder-price-pencil" />
+                          </button>
+                          {isCustom && (
+                            <button
+                              id={`btn-reset-level-${lvNum}`}
+                              type="button"
+                              className="ladder-price-reset"
+                              onClick={() => commitCustomLevel(idx, '')}
+                              title={`恢复策略默认价 ${autoLv.toFixed(2)}`}
+                              aria-label={`恢复 L${lvNum} 策略默认价`}
+                            >
+                              <RotateCcw size={10} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <span className="ladder-meta">
+                      {mult}格 ·{' '}
+                      {filled
+                        ? '已买'
+                        : blocked
+                          ? '门控禁'
+                          : `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%`}
                     </span>
-                    <span style={{ color: blocked ? 'var(--text-faint)' : diffPct >= 0 ? 'var(--buy-color)' : 'var(--text-secondary)' }}>
-                      {filled ? '已买' : blocked ? '禁用' : `${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%`}
-                    </span>
+
+                    <div className="ladder-action">
+                      {filled ? (
+                        <span className="ladder-filled-pill">
+                          <Check size={10} />
+                          已买
+                        </span>
+                      ) : blocked ? (
+                        <span className="ladder-blocked-pill">DY&lt;4%</span>
+                      ) : (
+                        <button
+                          id={`btn-ladder-buy-${lvNum}`}
+                          type="button"
+                          className={`btn btn-xs ${isNext ? 'btn-buy' : 'ladder-ghost-btn'}`}
+                          onClick={() => onQuickFillBuy(position.code, lvNum)}
+                          title={`按 L${lvNum} (${lv.toFixed(2)} 元) 快速记录买入成交`}
+                        >
+                          记已买
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -667,16 +927,12 @@ export function StrategyPanel({
             </div>
 
             <div className="field" style={{ gridColumn: '1 / -1' }}>
-              <label htmlFor="inp-tier">已触发层数（由 T 仓自动反推，亦可手动微调）</label>
+              <label htmlFor="inp-tier">已触发层数（切换时自动联动 T 仓均价与锁锚）</label>
               <select
                 id="inp-tier"
                 className="input"
                 value={position.tier}
-                onChange={(e) =>
-                  onUpdatePosition(position.code, {
-                    tier: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
-                  })
-                }
+                onChange={(e) => applyTierSwitch(Number(e.target.value) as 0 | 1 | 2 | 3 | 4)}
               >
                 <option value={0}>0 · 空仓待买 L1</option>
                 <option value={1}>1 · 已成交 L1</option>

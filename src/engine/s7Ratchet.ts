@@ -1,6 +1,7 @@
 import type {
   AlertSeverity,
   BondYieldPoint,
+  CustomBuyLevels,
   DailyBar,
   DividendNotice,
   DividendRecord,
@@ -474,6 +475,200 @@ export function estimateTheoreticalTAvgCost(
 }
 
 /**
+ * Normalizes optional per-tier custom buy prices for L1..L4.
+ * Returns undefined when all 4 tiers are empty so persisted configs stay compact.
+ */
+export function sanitizeCustomBuyLevels(raw: unknown): CustomBuyLevels | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CustomBuyLevels = [null, null, null, null];
+  let hasAny = false;
+  for (let i = 0; i < 4; i++) {
+    const v = raw[i];
+    if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0) {
+      out[i] = round2(Number(v));
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+/**
+ * Merges strategy-calculated L1..L4 ladder prices with optional per-tier user overrides.
+ */
+export function resolveEffectiveLadderLevels(
+  autoLevels: [number, number, number, number],
+  customBuyLevels?: CustomBuyLevels,
+): {
+  levels: [number, number, number, number];
+  customFlags: [boolean, boolean, boolean, boolean];
+} {
+  const levels: [number, number, number, number] = [
+    round2(autoLevels[0]),
+    round2(autoLevels[1]),
+    round2(autoLevels[2]),
+    round2(autoLevels[3]),
+  ];
+  const customFlags: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+  if (Array.isArray(customBuyLevels)) {
+    for (let i = 0; i < 4; i++) {
+      const raw = customBuyLevels[i];
+      if (raw !== null && raw !== undefined && Number.isFinite(raw) && raw > 0) {
+        levels[i] = round2(raw);
+        customFlags[i] = true;
+      }
+    }
+  }
+  return { levels, customFlags };
+}
+
+/**
+ * Updates one tier (0..3) in `customBuyLevels` and, when that tier is already filled
+ * (`tierIdx < position.tier`), immediately recalculates `tAvgCost` across L1..L(tier)
+ * using 1-1-2-3 weights so the live take-profit sell order S follows the actual buy prices.
+ */
+export function buildCustomBuyLevelPatch(
+  position: Pick<StockPosition, 'tier' | 'unitShares' | 'tShares' | 'tAvgCost' | 'customBuyLevels'>,
+  tierIdx: 0 | 1 | 2 | 3,
+  priceOrNull: number | null,
+  autoLevels: [number, number, number, number],
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): Partial<Pick<StockPosition, 'customBuyLevels' | 'tAvgCost' | 'tShares'>> {
+  const base: [number | null, number | null, number | null, number | null] =
+    position.customBuyLevels ? [...position.customBuyLevels] : [null, null, null, null];
+
+  if (priceOrNull !== null && Number.isFinite(priceOrNull) && priceOrNull > 0) {
+    const rounded = round2(priceOrNull);
+    const autoLv = round2(autoLevels[tierIdx]);
+    base[tierIdx] = Math.abs(rounded - autoLv) < 0.001 ? null : rounded;
+  } else {
+    base[tierIdx] = null;
+  }
+
+  const nextCustom = sanitizeCustomBuyLevels(base);
+  const patch: Partial<Pick<StockPosition, 'customBuyLevels' | 'tAvgCost' | 'tShares'>> = {
+    customBuyLevels: nextCustom,
+  };
+
+  if (position.tier > 0 && tierIdx < position.tier) {
+    const { levels } = resolveEffectiveLadderLevels(autoLevels, nextCustom);
+    patch.tAvgCost = estimateTheoreticalTAvgCost(position.tier, levels, mults);
+    if (position.tShares <= 0) {
+      const safeUnit = Math.max(100, Math.round((position.unitShares || 500) / 100) * 100);
+      const cumMult = mults.slice(0, position.tier).reduce((sum, m) => sum + m, 0);
+      patch.tShares = Math.max(100, safeUnit * cumMult);
+    }
+  }
+
+  return patch;
+}
+
+/**
+ * Clears all custom L1..L4 buy price overrides and recalculates `tAvgCost` if any filled
+ * tier was customized, keeping the live take-profit sell price S synchronized.
+ */
+export function buildResetCustomLevelsPatch(
+  position: Pick<StockPosition, 'tier' | 'tAvgCost' | 'customBuyLevels'>,
+  autoLevels: [number, number, number, number],
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): Partial<Pick<StockPosition, 'customBuyLevels' | 'tAvgCost'>> {
+  const hadFilledCustom =
+    position.tier > 0 &&
+    Array.isArray(position.customBuyLevels) &&
+    position.customBuyLevels
+      .slice(0, position.tier)
+      .some((v) => v !== null && v !== undefined && v > 0);
+
+  return {
+    customBuyLevels: undefined,
+    ...(hadFilledCustom
+      ? { tAvgCost: estimateTheoreticalTAvgCost(position.tier, autoLevels, mults) }
+      : {}),
+  };
+}
+
+/**
+ * Builds a consistent StockPosition patch when directly switching the active S7棘轮 tier
+ * (0 = flat reset, 1..4 = L1..L4 filled) without manually entering share counts or cash.
+ * - Stepping to 0 cleanly resets T-shares, T-avg-cost, unlocks `lockedHigh`, and clears
+ *   filled-cycle custom buy prices when leaving a held position.
+ * - Stepping upward from an existing filled tier preserves the user's current T-avg-cost
+ *   and blends newly added tiers incrementally at ladder prices.
+ * - Always keeps `tShares > 0`, `tAvgCost > 0`, and `lockedHigh` set when `targetTier > 0`
+ *   so the live take-profit sell point S always renders immediately.
+ */
+export function buildTierPresetPatch(
+  position: Pick<StockPosition, 'tier' | 'unitShares' | 'tShares' | 'tAvgCost' | 'lockedHigh'>,
+  targetTier: 0 | 1 | 2 | 3 | 4,
+  levels: [number, number, number, number],
+  anchorHigh: number,
+  mults: [number, number, number, number] = [1, 1, 2, 3],
+): Partial<Pick<StockPosition, 'tier' | 'tShares' | 'tAvgCost' | 'lockedHigh' | 'customBuyLevels'>> &
+  Pick<StockPosition, 'tier' | 'tShares' | 'tAvgCost' | 'lockedHigh'> {
+  if (targetTier === 0) {
+    return {
+      tier: 0,
+      tShares: 0,
+      tAvgCost: 0,
+      lockedHigh: null,
+      ...(position.tier > 0 ? { customBuyLevels: undefined } : {}),
+    };
+  }
+
+  const safeUnit = Math.max(100, Math.round((position.unitShares || 500) / 100) * 100);
+  const cumMult = mults.slice(0, targetTier).reduce((sum, m) => sum + m, 0);
+  const expectedTShares = Math.max(100, safeUnit * cumMult);
+  const nextLockedHigh =
+    position.lockedHigh !== null && position.lockedHigh > 0
+      ? position.lockedHigh
+      : anchorHigh > 0
+        ? round2(anchorHigh)
+        : null;
+  const theoreticalAvg = estimateTheoreticalTAvgCost(targetTier, levels, mults);
+
+  if (targetTier === position.tier) {
+    return {
+      tier: targetTier,
+      tShares: position.tShares > 0 ? position.tShares : expectedTShares,
+      tAvgCost: position.tAvgCost > 0 ? position.tAvgCost : theoreticalAvg,
+      lockedHigh: nextLockedHigh,
+    };
+  }
+
+  if (
+    targetTier > position.tier &&
+    position.tier > 0 &&
+    position.tShares > 0 &&
+    position.tAvgCost > 0
+  ) {
+    let addedShares = 0;
+    let addedCost = 0;
+    for (let k: number = position.tier; k < targetTier; k++) {
+      const stepShares = safeUnit * (mults[k] ?? 1);
+      addedShares += stepShares;
+      addedCost += stepShares * (levels[k] ?? 0);
+    }
+    const nextTShares = position.tShares + addedShares;
+    const nextTAvgCost =
+      nextTShares > 0
+        ? round2((position.tShares * position.tAvgCost + addedCost) / nextTShares)
+        : theoreticalAvg;
+    return {
+      tier: targetTier,
+      tShares: nextTShares,
+      tAvgCost: nextTAvgCost,
+      lockedHigh: nextLockedHigh,
+    };
+  }
+
+  return {
+    tier: targetTier,
+    tShares: expectedTShares,
+    tAvgCost: theoreticalAvg,
+    lockedHigh: nextLockedHigh,
+  };
+}
+
+/**
  * Runs the S7棘轮 single-stock historical simulation to generate B/S chart markers.
  */
 export function simulateS7Ratchet(
@@ -818,7 +1013,8 @@ export function computePortfolioReserve(
     const recent60 = bars.slice(-60);
     const high60d = recent60.reduce((mx, b) => Math.max(mx, b.rawHigh), 0);
     const anchorHigh = pos.lockedHigh !== null && pos.lockedHigh > 0 ? pos.lockedHigh : high60d;
-    const levels = buildLadderLevels(anchorHigh, params.steps, stepMult);
+    const autoLevels = buildLadderLevels(anchorHigh, params.steps, stepMult);
+    const { levels } = resolveEffectiveLadderLevels(autoLevels, pos.customBuyLevels);
 
     let remCash = 0;
     const remLabels: string[] = [];
@@ -890,7 +1086,17 @@ export function computeLiveOrderPlan(
   const high60d = recent60.reduce((mx, b) => Math.max(mx, b.rawHigh), 0);
   const anchorHigh = position.lockedHigh !== null && position.lockedHigh > 0 ? position.lockedHigh : high60d;
 
-  const levels = buildLadderLevels(anchorHigh, params.steps, stepMult);
+  const autoLevelsRaw = buildLadderLevels(anchorHigh, params.steps, stepMult);
+  const autoLevels: [number, number, number, number] = [
+    round2(autoLevelsRaw[0]),
+    round2(autoLevelsRaw[1]),
+    round2(autoLevelsRaw[2]),
+    round2(autoLevelsRaw[3]),
+  ];
+  const { levels, customFlags: customLevelFlags } = resolveEffectiveLadderLevels(
+    autoLevels,
+    position.customBuyLevels,
+  );
   const maxTier: 2 | 4 = dy >= params.dyGateDeep ? 4 : 2;
   const keepAllowed = sharedCash >= cashFloor;
 
@@ -1127,6 +1333,8 @@ export function computeLiveOrderPlan(
     anchorHigh: round2(anchorHigh),
     high60d: round2(high60d),
     levels: [round2(levels[0]), round2(levels[1]), round2(levels[2]), round2(levels[3])],
+    autoLevels,
+    customLevelFlags,
     nextBuy,
     nextSell,
     previewSellPrice,

@@ -38,6 +38,7 @@ describe('Real Trade Journal, Ex-Dividend Adjustment & Undo Engine', () => {
     expect(paAfterBuy.tShares).toBe(500);
     expect(paAfterBuy.tier).toBe(1);
     expect(paAfterBuy.lockedHigh).toBe(56.57);
+    expect(paAfterBuy.customBuyLevels).toEqual([54.31, null, null, null]);
     expect(paAfterBuy.tAvgCost).toBeCloseTo((54.31 * 500 + buyFee) / 500, 2);
     expect(afterBuy.sharedCash).toBeCloseTo(baseCfg.sharedCash - (54.31 * 500 + buyFee), 2);
 
@@ -58,6 +59,7 @@ describe('Real Trade Journal, Ex-Dividend Adjustment & Undo Engine', () => {
     const paAfterSell = afterSell.stocks[0];
     expect(paAfterSell.tShares).toBe(0);
     expect(paAfterSell.tier).toBe(0);
+    expect(paAfterSell.customBuyLevels).toBeUndefined();
     expect(paAfterSell.baseShares).toBe(2900); // 2800 + 100 kept
     expect(sellRes!.entry.realizedPnl).toBeGreaterThan(1000);
 
@@ -73,6 +75,7 @@ describe('Real Trade Journal, Ex-Dividend Adjustment & Undo Engine', () => {
     expect(undoSell).not.toBeNull();
     expect(undoSell!.nextConfig.sharedCash).toBeCloseTo(afterBuy.sharedCash, 2);
     expect(undoSell!.nextConfig.stocks[0].tShares).toBe(500);
+    expect(undoSell!.nextConfig.stocks[0].customBuyLevels).toEqual([54.31, null, null, null]);
     expect(undoSell!.nextConfig.stocks[0].baseShares).toBe(2800);
     expect(undoSell!.nextJournal).toHaveLength(1);
 

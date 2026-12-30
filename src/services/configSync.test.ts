@@ -15,6 +15,7 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
     customConfig.stocks[0].tAvgCost = 54.31;
     customConfig.stocks[0].tier = 1;
     customConfig.stocks[0].lockedHigh = 56.57;
+    customConfig.stocks[0].customBuyLevels = [54.0, null, 46.5, 41.0];
 
     const token = await encodeSyncToken(customConfig, {
       startDate: '2025-07-24',
@@ -33,6 +34,7 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
     expect(decodedFromToken.config.stocks[0].tShares).toBe(500);
     expect(decodedFromToken.config.stocks[0].tAvgCost).toBe(54.31);
     expect(decodedFromToken.config.stocks[0].lockedHigh).toBe(56.57);
+    expect(decodedFromToken.config.stocks[0].customBuyLevels).toEqual([54.0, null, 46.5, 41.0]);
     expect(decodedFromToken.backtestRange).toEqual({ startDate: '2025-07-24', endDate: null });
 
     const decodedFromUrl = await decodeSyncToken(url);

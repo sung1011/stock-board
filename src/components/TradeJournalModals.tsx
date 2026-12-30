@@ -4,6 +4,8 @@ import {
   ArrowUpCircle,
   BookOpenCheck,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   RotateCcw,
   Trash2,
   X,
@@ -15,12 +17,14 @@ import {
   type QuickBuyDraft,
   type QuickSellDraft,
 } from '../engine/tradeJournal';
-import type { StockAnalysis, TradeJournalEntry } from '../types/stock';
+import type { StockAnalysis, StrategyParams, TradeJournalEntry } from '../types/stock';
 
 export interface QuickTradeConfirmModalProps {
   mode: 'buy' | 'sell';
   analysis: StockAnalysis;
+  params: StrategyParams;
   sharedCash: number;
+  initialTier?: 1 | 2 | 3 | 4;
   onConfirmBuy: (draft: QuickBuyDraft) => void;
   onConfirmSell: (draft: QuickSellDraft) => void;
   onClose: () => void;
@@ -29,7 +33,9 @@ export interface QuickTradeConfirmModalProps {
 export function QuickTradeConfirmModal({
   mode,
   analysis,
+  params,
   sharedCash,
+  initialTier,
   onConfirmBuy,
   onConfirmSell,
   onClose,
@@ -38,18 +44,56 @@ export function QuickTradeConfirmModal({
   const buy = orderPlan.nextBuy;
   const sell = orderPlan.nextSell;
 
-  const initialPrice = mode === 'buy' ? (buy?.price ?? orderPlan.lastPrice) : (sell?.price ?? orderPlan.lastPrice);
-  const initialShares = mode === 'buy' ? (buy?.shares ?? position.unitShares) : (sell?.sellShares ?? position.tShares);
+  const defaultBuyTier = (initialTier ?? buy?.tier ?? Math.min(4, position.tier + 1)) as
+    | 1
+    | 2
+    | 3
+    | 4;
+  const [selectedTier, setSelectedTier] = useState<1 | 2 | 3 | 4>(defaultBuyTier);
+
+  const levelPrice = orderPlan.levels[selectedTier - 1] ?? orderPlan.lastPrice;
+  const initialPrice =
+    mode === 'buy'
+      ? (orderPlan.levels[defaultBuyTier - 1] ?? buy?.price ?? orderPlan.lastPrice)
+      : (sell?.price ?? orderPlan.lastPrice);
+  const initialShares =
+    mode === 'buy'
+      ? Math.max(100, position.unitShares * (params.mults[defaultBuyTier - 1] ?? 1))
+      : Math.max(100, sell?.sellShares ?? position.tShares);
   const initialKeepShares = mode === 'sell' ? (sell?.keepShares ?? 0) : 0;
 
   const [price, setPrice] = useState(initialPrice);
   const [shares, setShares] = useState(initialShares);
+  const [sharesTouched, setSharesTouched] = useState(false);
   const [keepShares, setKeepShares] = useState(initialKeepShares);
   const [feeTouched, setFeeTouched] = useState(false);
   const [manualFee, setManualFee] = useState(() =>
     estimateAShareTradeFee(mode === 'buy' ? 'BUY_S7' : 'SELL_S7', initialPrice * initialShares),
   );
   const [note, setNote] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
+
+  const handleSelectBuyTier = (tier: 1 | 2 | 3 | 4) => {
+    setSelectedTier(tier);
+    const nextPx = orderPlan.levels[tier - 1] ?? orderPlan.lastPrice;
+    setPrice(nextPx);
+    if (!sharesTouched) {
+      setShares(Math.max(100, position.unitShares * (params.mults[tier - 1] ?? 1)));
+    }
+  };
+
+  const handleToggleSellMode = (keepQuarter: boolean) => {
+    const totalT = Math.max(100, position.tShares);
+    if (!keepQuarter || totalT < 200) {
+      setShares(totalT);
+      setKeepShares(0);
+      return;
+    }
+    const candidateSell = Math.floor((totalT * 0.75) / 100) * 100;
+    const sellSh = candidateSell >= 100 && candidateSell < totalT ? candidateSell : totalT;
+    setShares(sellSh);
+    setKeepShares(Math.max(0, totalT - sellSh));
+  };
 
   const grossAmount = Math.max(0, price * shares);
   const autoFee = estimateAShareTradeFee(mode === 'buy' ? 'BUY_S7' : 'SELL_S7', grossAmount);
@@ -61,12 +105,28 @@ export function QuickTradeConfirmModal({
       const newTShares = position.tShares + shares;
       const newAvg =
         newTShares > 0
-          ? (position.tShares * position.tAvgCost + totalOutlay) / newTShares
+          ? Math.round(((position.tShares * position.tAvgCost + totalOutlay) / newTShares) * 100) /
+            100
           : 0;
+      const nextTier = Math.min(4, Math.max(position.tier, selectedTier)) as 1 | 2 | 3 | 4;
+      const nextTpRate = nextTier <= 2 ? params.tpShallow : params.tpDeep;
+      const nextSellPrice = newAvg > 0 ? Math.round(newAvg * (1 + nextTpRate) * 100) / 100 : null;
+      const nextBuyIdx: number = nextTier;
+      const nextBuyPrice =
+        nextBuyIdx < orderPlan.maxTier ? orderPlan.levels[nextBuyIdx] : undefined;
+      const nextBuyAfter =
+        nextBuyPrice !== undefined
+          ? { tier: nextBuyIdx + 1, price: nextBuyPrice }
+          : null;
       return {
         newCash: Math.max(0, sharedCash - totalOutlay),
         newTShares,
         newAvg,
+        nextTier,
+        nextTpRate,
+        nextSellPrice,
+        nextBuyAfter,
+        returnPct: null as number | null,
         netPnl: null as number | null,
       };
     }
@@ -76,13 +136,32 @@ export function QuickTradeConfirmModal({
       position.tAvgCost > 0
         ? netProceeds + validKeep * price - position.tShares * position.tAvgCost
         : null;
+    const returnPct =
+      position.tAvgCost > 0 ? ((price - position.tAvgCost) / position.tAvgCost) * 100 : null;
     return {
       newCash: sharedCash + netProceeds,
       newTShares: 0,
       newAvg: 0,
+      nextTier: 0 as const,
+      nextTpRate: params.tpShallow,
+      nextSellPrice: null as number | null,
+      nextBuyAfter: null,
+      returnPct,
       netPnl,
     };
-  }, [mode, grossAmount, effectiveFee, position, shares, keepShares, price, sharedCash]);
+  }, [
+    mode,
+    grossAmount,
+    effectiveFee,
+    position,
+    shares,
+    keepShares,
+    price,
+    sharedCash,
+    selectedTier,
+    params,
+    orderPlan,
+  ]);
 
   const handleSubmit = () => {
     if (price <= 0 || shares <= 0) return;
@@ -90,7 +169,7 @@ export function QuickTradeConfirmModal({
       onConfirmBuy({
         code: position.code,
         name: position.name,
-        tier: buy?.tier ?? Math.min(4, position.tier + 1),
+        tier: selectedTier,
         price,
         shares,
         fee: effectiveFee,
@@ -114,11 +193,15 @@ export function QuickTradeConfirmModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div
+      <form
         id="quick-trade-confirm-modal"
         className="modal-card"
-        style={{ maxWidth: 480 }}
+        style={{ maxWidth: 460 }}
         onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSubmit();
+        }}
         role="dialog"
         aria-modal="true"
         aria-label={mode === 'buy' ? '确认买入记账' : '确认卖出止盈记账'}
@@ -131,119 +214,268 @@ export function QuickTradeConfirmModal({
               <ArrowUpCircle size={15} style={{ color: 'var(--sell-color)' }} />
             )}
             {mode === 'buy'
-              ? `实盘买入记账 · ${position.name} B-L${buy?.tier ?? position.tier + 1}`
-              : `实盘止盈记账 · ${position.name} S 复位`}
+              ? `记一笔买入 · ${position.name} B-L${selectedTier}`
+              : `记一笔止盈 · ${position.name} S 复位`}
           </h2>
           <button type="button" className="btn btn-icon btn-sm" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
         </div>
 
-        <div className="modal-body">
-          <div className="form-grid">
+        <div className="modal-body" style={{ gap: 12 }}>
+          {/* Buy Mode: Direct 4-Tier Selector */}
+          {mode === 'buy' && (
             <div className="field">
-              <label htmlFor="inp-fill-price">实际成交价（元）</label>
-              <input
-                id="inp-fill-price"
-                type="number"
-                step={0.01}
-                min={0.01}
-                className="input mono"
-                value={price}
-                onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="inp-fill-shares">{mode === 'buy' ? '成交股数（股）' : '卖出股数（股）'}</label>
-              <input
-                id="inp-fill-shares"
-                type="number"
-                step={100}
-                min={100}
-                className="input mono"
-                value={shares}
-                onChange={(e) => {
-                  const next = Math.max(100, Number(e.target.value) || 100);
-                  setShares(next);
-                  if (mode === 'sell') {
-                    setKeepShares(Math.max(0, position.tShares - next));
-                  }
-                }}
-              />
-            </div>
-
-            {mode === 'sell' && (
-              <div className="field">
-                <label htmlFor="inp-fill-keep">留存转底仓（股 · 卖三留一）</label>
-                <input
-                  id="inp-fill-keep"
-                  type="number"
-                  step={100}
-                  min={0}
-                  max={Math.max(0, position.tShares - shares)}
-                  className="input mono"
-                  value={keepShares}
-                  onChange={(e) =>
-                    setKeepShares(Math.max(0, Math.min(position.tShares - shares, Number(e.target.value) || 0)))
-                  }
-                />
+              <label>选择买入档位（自动按 1-1-2-3 配比填价，无需填股数）</label>
+              <div className="modal-tier-pills mono" role="group" aria-label="选择买入档位">
+                {([1, 2, 3, 4] as const).map((t) => {
+                  const isSelected = selectedTier === t;
+                  const alreadyFilled = t <= position.tier;
+                  const isGated = t > orderPlan.maxTier;
+                  return (
+                    <button
+                      key={t}
+                      id={`btn-modal-tier-${t}`}
+                      type="button"
+                      className={`modal-tier-pill ${isSelected ? 'active' : ''} ${
+                        alreadyFilled ? 'filled' : ''
+                      }`}
+                      onClick={() => handleSelectBuyTier(t)}
+                    >
+                      <span>L{t}</span>
+                      <span className="modal-tier-sub">
+                        {orderPlan.levels[t - 1]?.toFixed(2)}
+                        {alreadyFilled ? '·已买' : isGated ? '·禁' : `·${params.mults[t - 1]}格`}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
-
-            <div className="field">
-              <label htmlFor="inp-fill-fee">
-                佣金+印花税（元 · 默认万1.5{mode === 'sell' ? '+万5' : ''}）
-              </label>
-              <input
-                id="inp-fill-fee"
-                type="number"
-                step={0.5}
-                min={0}
-                className="input mono"
-                value={effectiveFee}
-                onChange={(e) => {
-                  setFeeTouched(true);
-                  setManualFee(Math.max(0, Number(e.target.value) || 0));
-                }}
-              />
             </div>
-          </div>
+          )}
 
+          {/* Sell Mode: 1-Click Full Sell vs Keep-1/4 Toggle */}
+          {mode === 'sell' && position.tShares >= 200 && (
+            <div className="field">
+              <label>卖出方式</label>
+              <div className="modal-tier-pills" role="group" aria-label="卖出方式">
+                <button
+                  type="button"
+                  className={`modal-tier-pill ${keepShares === 0 ? 'active sell' : ''}`}
+                  onClick={() => handleToggleSellMode(false)}
+                >
+                  <span>100% 全卖复位</span>
+                  <span className="modal-tier-sub">清空 T 仓归零</span>
+                </button>
+                <button
+                  type="button"
+                  className={`modal-tier-pill ${keepShares > 0 ? 'active sell' : ''}`}
+                  onClick={() => handleToggleSellMode(true)}
+                >
+                  <span>卖三留一</span>
+                  <span className="modal-tier-sub">卖 75% · 留 25% 转底仓</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Price Input + 1-Click Quick Price Chips */}
           <div className="field">
-            <label htmlFor="inp-fill-note">备注（可选）</label>
+            <div className="quick-price-head">
+              <label htmlFor="inp-fill-price">
+                {mode === 'buy' ? '实际买入成交价（元）' : '实际卖出成交价（元）'}
+              </label>
+              <div className="quick-price-chips mono">
+                <button
+                  type="button"
+                  className="quick-price-chip"
+                  onClick={() =>
+                    setPrice(mode === 'buy' ? levelPrice : (sell?.price ?? orderPlan.lastPrice))
+                  }
+                >
+                  {mode === 'buy' ? `L${selectedTier}价` : '止盈价'}{' '}
+                  {(mode === 'buy' ? levelPrice : (sell?.price ?? orderPlan.lastPrice)).toFixed(2)}
+                </button>
+                <button
+                  type="button"
+                  className="quick-price-chip"
+                  onClick={() => setPrice(orderPlan.lastPrice)}
+                >
+                  现价 {orderPlan.lastPrice.toFixed(2)}
+                </button>
+              </div>
+            </div>
             <input
-              id="inp-fill-note"
-              type="text"
-              className="input"
-              placeholder={mode === 'buy' ? '例如：09:20 限价挂单成交' : '例如：触发止盈线复位'}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
+              id="inp-fill-price"
+              type="number"
+              step={0.01}
+              min={0.01}
+              autoFocus
+              className="input mono quick-price-input"
+              value={price || ''}
+              onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))}
             />
           </div>
 
-          <div className="diag-box mono" style={{ fontSize: 12, lineHeight: 1.7 }}>
-            <div>
-              成交总额：<strong>{(grossAmount / 10000).toFixed(2)} 万</strong> · 税费{' '}
-              <strong>{effectiveFee.toFixed(2)} 元</strong>
-            </div>
-            <div>
-              共享现金池：{(sharedCash / 10000).toFixed(2)} 万 →{' '}
-              <strong>{(preview.newCash / 10000).toFixed(2)} 万</strong>
-            </div>
+          {/* Price-First Live Preview */}
+          <div className="diag-box mono" style={{ fontSize: 12, lineHeight: 1.75 }}>
             {mode === 'buy' ? (
-              <div>
-                成交后 T 仓：<strong>{preview.newTShares} 股</strong> · 含费均价{' '}
-                <strong>{preview.newAvg.toFixed(2)} 元</strong>
-              </div>
+              <>
+                <div>
+                  成交后状态：<strong>L{preview.nextTier} 档</strong> · 新 T 均价{' '}
+                  <strong>{preview.newAvg.toFixed(2)} 元</strong>
+                </div>
+                {preview.nextSellPrice !== null && (
+                  <div>
+                    新止盈卖点 S (+{(preview.nextTpRate * 100).toFixed(0)}%)：
+                    <strong style={{ color: 'var(--sell-color)' }}>
+                      {preview.nextSellPrice.toFixed(2)} 元
+                    </strong>
+                  </div>
+                )}
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  下一买点：
+                  {preview.nextBuyAfter ? (
+                    <strong style={{ color: 'var(--buy-color)' }}>
+                      B-L{preview.nextBuyAfter.tier} {preview.nextBuyAfter.price.toFixed(2)} 元
+                    </strong>
+                  ) : (
+                    `已达 L${orderPlan.maxTier} 上限`
+                  )}
+                </div>
+              </>
             ) : (
-              <div>
-                本次做 T 净盈亏：
-                <strong className={preview.netPnl !== null && preview.netPnl >= 0 ? 'up' : 'down'}>
-                  {preview.netPnl !== null
-                    ? `${preview.netPnl >= 0 ? '+' : ''}${preview.netPnl.toFixed(2)} 元`
-                    : '--'}
-                </strong>
-                {keepShares > 0 && ` · 转底仓 +${keepShares} 股`}
+              <>
+                <div>
+                  成交后状态：<strong>复位为空仓 (0 档)</strong> · 解锁高点重新追踪 L1
+                </div>
+                {preview.returnPct !== null && (
+                  <div>
+                    本轮做 T 收益率：
+                    <strong className={preview.returnPct >= 0 ? 'up' : 'down'}>
+                      {preview.returnPct >= 0 ? '+' : ''}
+                      {preview.returnPct.toFixed(2)}%
+                    </strong>
+                    <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>
+                      (T均价 {position.tAvgCost.toFixed(2)} → {price.toFixed(2)})
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Collapsible Optional Shares / Fees / Cash / Note Details */}
+          <div>
+            <button
+              id="btn-toggle-trade-details"
+              type="button"
+              className="modal-details-toggle mono"
+              onClick={() => setShowDetails((v) => !v)}
+              aria-expanded={showDetails}
+            >
+              <span>
+                {mode === 'buy'
+                  ? `股数与税费（可选 · 默认 ${shares}股/${params.mults[selectedTier - 1] ?? 1}格 · 费 ${effectiveFee.toFixed(1)}元）`
+                  : `股数与税费（可选 · 卖 ${shares}股${keepShares > 0 ? ` 留${keepShares}股` : ''} · 费 ${effectiveFee.toFixed(1)}元）`}
+              </span>
+              {showDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+
+            {showDetails && (
+              <div className="modal-details-panel">
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="inp-fill-shares">
+                      {mode === 'buy' ? '成交股数（股）' : '卖出股数（股）'}
+                    </label>
+                    <input
+                      id="inp-fill-shares"
+                      type="number"
+                      step={100}
+                      min={100}
+                      className="input mono"
+                      value={shares}
+                      onChange={(e) => {
+                        setSharesTouched(true);
+                        const next = Math.max(100, Number(e.target.value) || 100);
+                        setShares(next);
+                        if (mode === 'sell') {
+                          setKeepShares(Math.max(0, position.tShares - next));
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {mode === 'sell' && (
+                    <div className="field">
+                      <label htmlFor="inp-fill-keep">留存转底仓（股）</label>
+                      <input
+                        id="inp-fill-keep"
+                        type="number"
+                        step={100}
+                        min={0}
+                        max={Math.max(0, position.tShares - shares)}
+                        className="input mono"
+                        value={keepShares}
+                        onChange={(e) =>
+                          setKeepShares(
+                            Math.max(
+                              0,
+                              Math.min(position.tShares - shares, Number(e.target.value) || 0),
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                  )}
+
+                  <div className="field">
+                    <label htmlFor="inp-fill-fee">
+                      佣金+印花税（默认万1.5{mode === 'sell' ? '+万5' : ''}）
+                    </label>
+                    <input
+                      id="inp-fill-fee"
+                      type="number"
+                      step={0.5}
+                      min={0}
+                      className="input mono"
+                      value={effectiveFee}
+                      onChange={(e) => {
+                        setFeeTouched(true);
+                        setManualFee(Math.max(0, Number(e.target.value) || 0));
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="inp-fill-note">备注（可选）</label>
+                  <input
+                    id="inp-fill-note"
+                    type="text"
+                    className="input"
+                    placeholder={mode === 'buy' ? '例如：09:20 限价挂单成交' : '例如：触发止盈线复位'}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </div>
+
+                <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  <div>
+                    成交额 {(grossAmount / 10000).toFixed(2)} 万 · 共享现金池{' '}
+                    {(sharedCash / 10000).toFixed(2)} 万 → {(preview.newCash / 10000).toFixed(2)} 万
+                  </div>
+                  {mode === 'sell' && preview.netPnl !== null && (
+                    <div>
+                      参考做 T 净盈亏：
+                      <strong className={preview.netPnl >= 0 ? 'up' : 'down'}>
+                        {preview.netPnl >= 0 ? '+' : ''}
+                        {preview.netPnl.toFixed(2)} 元
+                      </strong>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -255,14 +487,14 @@ export function QuickTradeConfirmModal({
           </button>
           <button
             id="btn-confirm-trade-fill"
-            type="button"
+            type="submit"
             className={`btn ${mode === 'buy' ? 'btn-buy' : 'btn-sell'}`}
-            onClick={handleSubmit}
+            disabled={price <= 0}
           >
-            确认记账（支持一键撤销）
+            {mode === 'buy' ? `确认 L${selectedTier} 已买（Enter）` : '确认止盈复位（Enter）'}
           </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

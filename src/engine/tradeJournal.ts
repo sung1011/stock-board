@@ -115,6 +115,14 @@ export function applyQuickBuyToConfig(
     },
   };
 
+  const nextCustomBuyLevels = (() => {
+    const idx = Math.max(0, Math.min(3, draft.tier - 1));
+    const base: [number | null, number | null, number | null, number | null] =
+      pos.customBuyLevels ? [...pos.customBuyLevels] : [null, null, null, null];
+    base[idx] = round2(draft.price);
+    return base;
+  })();
+
   const nextConfig: PortfolioConfig = {
     ...config,
     sharedCash: Math.max(0, round2(config.sharedCash - totalOutlay)),
@@ -126,6 +134,7 @@ export function applyQuickBuyToConfig(
             tAvgCost: newAvg,
             tier: nextTier,
             lockedHigh: s.lockedHigh ?? round2(draft.anchorHigh),
+            customBuyLevels: nextCustomBuyLevels,
           }
         : s,
     ),
@@ -195,6 +204,7 @@ export function applyQuickSellToConfig(
             tAvgCost: 0,
             tier: 0,
             lockedHigh: null,
+            customBuyLevels: undefined,
           }
         : s,
     ),
@@ -221,6 +231,14 @@ export function applyExDivAdjustToConfig(
     pos.tShares > 0 && pos.tAvgCost > 0
       ? round2(Math.max(0.01, pos.tAvgCost - draft.cashPerShare))
       : pos.tAvgCost;
+  const nextCustomBuyLevels = pos.customBuyLevels
+    ? ([0, 1, 2, 3].map((i) => {
+        const v = pos.customBuyLevels?.[i];
+        return v !== null && v !== undefined && v > 0
+          ? round2(Math.max(0.01, v - draft.cashPerShare))
+          : null;
+      }) as [number | null, number | null, number | null, number | null])
+    : undefined;
   const divCash = draft.creditDividendCash ? Math.max(0, round2(draft.dividendCashAmount)) : 0;
 
   const { timestamp: nowTs, date: nowDate } = formatNowTimestamp();
@@ -266,6 +284,7 @@ export function applyExDivAdjustToConfig(
             ...s,
             lockedHigh: nextLockedHigh,
             tAvgCost: nextTAvgCost,
+            ...(nextCustomBuyLevels ? { customBuyLevels: nextCustomBuyLevels } : {}),
           }
         : s,
     ),

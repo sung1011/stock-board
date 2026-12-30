@@ -15,6 +15,8 @@ export interface StrategyParams {
   dyR3Cut: number;
 }
 
+export type CustomBuyLevels = [number | null, number | null, number | null, number | null];
+
 export interface StockPosition {
   code: string;
   market: MarketPrefix;
@@ -34,6 +36,8 @@ export interface StockPosition {
   priorDivReceived?: number | null;
   /** Cumulative historical realized T swing P&L before journal tracking (RMB) */
   priorTPnl?: number | null;
+  /** Optional per-tier custom buy prices for L1..L4 (null = use strategy formula) */
+  customBuyLevels?: CustomBuyLevels;
 }
 
 export interface PortfolioConfig {
@@ -256,6 +260,10 @@ export interface LiveOrderPlan {
   anchorHigh: number;
   high60d: number;
   levels: [number, number, number, number];
+  /** Strategy formula L1..L4 prices before any per-tier custom buy price overrides */
+  autoLevels: [number, number, number, number];
+  /** Flags indicating which tiers (L1..L4) are currently using a custom buy price */
+  customLevelFlags: [boolean, boolean, boolean, boolean];
   nextBuy: NextBuyOrder | null;
   nextSell: NextSellOrder | null;
   /** Preview take-profit price if empty T-position buys L1 (B-L1 × (1 + tpShallow)) */

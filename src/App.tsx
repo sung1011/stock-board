@@ -24,7 +24,12 @@ import {
 import { LATEST_RELEASE, hasUnseenRelease } from './config/releases';
 import { computeDefaultOneYearStartDate } from './engine/backtest';
 import { evaluateLiveCrossingAlerts } from './engine/intraday';
-import { analyzeStock, buildMorningTextReport, computePortfolioReserve } from './engine/s7Ratchet';
+import {
+  analyzeStock,
+  buildMorningTextReport,
+  buildTierPresetPatch,
+  computePortfolioReserve,
+} from './engine/s7Ratchet';
 import {
   applyExDivAdjustToConfig,
   applyQuickBuyToConfig,
@@ -215,6 +220,7 @@ export function App() {
   const [pendingTradeModal, setPendingTradeModal] = useState<{
     mode: 'buy' | 'sell';
     code: string;
+    tier?: 1 | 2 | 3 | 4;
   } | null>(null);
   const [exDivModalCode, setExDivModalCode] = useState<string | null>(null);
   const [pendingSyncPayload, setPendingSyncPayload] = useState<CrossDeviceSyncPayload | null>(null);
@@ -871,13 +877,40 @@ export function App() {
     [config.stocks, notify],
   );
 
-  const handleQuickFillBuy = useCallback((code: string) => {
-    setPendingTradeModal({ mode: 'buy', code });
+  const handleQuickFillBuy = useCallback((code: string, tier?: 1 | 2 | 3 | 4) => {
+    setPendingTradeModal({ mode: 'buy', code, tier });
   }, []);
 
   const handleQuickFillSell = useCallback((code: string) => {
     setPendingTradeModal({ mode: 'sell', code });
   }, []);
+
+  const handleQuickSetTier = useCallback(
+    (code: string, targetTier: 0 | 1 | 2 | 3 | 4) => {
+      const targetAnalysis = analyses[code];
+      const pos = configRef.current.stocks.find((s) => s.code === code);
+      if (!targetAnalysis || !pos) return;
+      const patch = buildTierPresetPatch(
+        pos,
+        targetTier,
+        targetAnalysis.orderPlan.levels,
+        targetAnalysis.orderPlan.anchorHigh,
+        configRef.current.params.mults,
+      );
+      handleUpdatePosition(code, patch);
+      if (targetTier === 0) {
+        notify(`${pos.name} 已复位为空仓，重新追踪 L1 买点`);
+      } else {
+        const tpRate =
+          targetTier <= 2 ? configRef.current.params.tpShallow : configRef.current.params.tpDeep;
+        const sellPx = (patch.tAvgCost * (1 + tpRate)).toFixed(2);
+        notify(
+          `${pos.name} 已切至 L${targetTier} · T均价 ${patch.tAvgCost.toFixed(2)} · 止盈 S ${sellPx}`,
+        );
+      }
+    },
+    [analyses, handleUpdatePosition, notify],
+  );
 
   const handleConfirmBuy = useCallback(
     (draft: QuickBuyDraft) => {
@@ -886,8 +919,16 @@ export function App() {
       configRef.current = res.nextConfig;
       setConfig(res.nextConfig);
       setTradeJournal((prev) => [res.entry, ...prev].slice(0, 200));
+      const updatedPos = res.nextConfig.stocks.find((s) => s.code === draft.code);
+      const nextTier = updatedPos?.tier ?? draft.tier;
+      const tpRate =
+        nextTier <= 2 ? res.nextConfig.params.tpShallow : res.nextConfig.params.tpDeep;
+      const sellHint =
+        updatedPos && updatedPos.tAvgCost > 0
+          ? ` · 新止盈 S ${(updatedPos.tAvgCost * (1 + tpRate)).toFixed(2)}`
+          : '';
       notify(
-        `已记账 ${res.entry.name} L${draft.tier} 买入 ${draft.shares} 股 @ ${draft.price.toFixed(2)}`,
+        `已记 ${res.entry.name} L${draft.tier} 已买 @ ${draft.price.toFixed(2)}${sellHint}`,
         res.entry.id,
       );
     },
@@ -1567,6 +1608,7 @@ export function App() {
                 mults={config.params.mults}
                 canRemove={!LOCK_CORE_HOLDINGS && config.stocks.length > MIN_HOLDINGS}
                 onUpdatePosition={handleUpdatePosition}
+                onQuickSetTier={handleQuickSetTier}
                 onQuickFillBuy={handleQuickFillBuy}
                 onQuickFillSell={handleQuickFillSell}
                 onOpenExDivAdjust={(code) => setExDivModalCode(code)}
@@ -1727,7 +1769,9 @@ export function App() {
             <QuickTradeConfirmModal
               mode={pendingTradeModal.mode}
               analysis={analyses[pendingTradeModal.code]}
+              params={config.params}
               sharedCash={config.sharedCash}
+              initialTier={pendingTradeModal.tier}
               onConfirmBuy={handleConfirmBuy}
               onConfirmSell={handleConfirmSell}
               onClose={() => setPendingTradeModal(null)}

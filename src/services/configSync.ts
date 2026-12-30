@@ -1,4 +1,5 @@
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS, MAX_HOLDINGS } from '../config/defaults';
+import { sanitizeCustomBuyLevels } from '../engine/s7Ratchet';
 import type { PortfolioConfig, StockPosition } from '../types/stock';
 import type { PersistedBacktestRange } from './storage';
 
@@ -114,6 +115,7 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
         baseCostPrice,
         priorDivReceived,
         priorTPnl,
+        customBuyLevels,
       ] = row;
       if (typeof code !== 'string' || !/^\d{6}$/.test(code)) continue;
       const mkt: StockPosition['market'] = market === 'sz' || market === 'bj' ? market : 'sh';
@@ -154,6 +156,9 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
           Number.isFinite(Number(priorTPnl))
             ? Number(priorTPnl)
             : 0,
+        ...(sanitizeCustomBuyLevels(customBuyLevels)
+          ? { customBuyLevels: sanitizeCustomBuyLevels(customBuyLevels) }
+          : {}),
       });
     }
 
@@ -221,6 +226,9 @@ export function normalizeSyncPayload(raw: unknown): CrossDeviceSyncPayload {
         Number.isFinite(Number(s.priorTPnl))
           ? Number(s.priorTPnl)
           : 0,
+      ...(sanitizeCustomBuyLevels(s.customBuyLevels)
+        ? { customBuyLevels: sanitizeCustomBuyLevels(s.customBuyLevels) }
+        : {}),
     }));
 
   if (validStocks.length === 0) {
@@ -265,22 +273,29 @@ export async function encodeSyncToken(
     v: 1,
     c: config.sharedCash,
     f: config.cashFloor,
-    s: config.stocks.map((s) => [
-      s.code,
-      s.market,
-      s.name,
-      s.baseShares,
-      s.unitShares,
-      s.tShares,
-      s.tAvgCost,
-      s.tier,
-      s.lockedHigh,
-      s.expectedAnnualDiv ?? null,
-      s.divsPerYear ?? null,
-      s.baseCostPrice ?? null,
-      s.priorDivReceived ?? 0,
-      s.priorTPnl ?? 0,
-    ]),
+    s: config.stocks.map((s) => {
+      const cleanCustom = sanitizeCustomBuyLevels(s.customBuyLevels);
+      const tuple: unknown[] = [
+        s.code,
+        s.market,
+        s.name,
+        s.baseShares,
+        s.unitShares,
+        s.tShares,
+        s.tAvgCost,
+        s.tier,
+        s.lockedHigh,
+        s.expectedAnnualDiv ?? null,
+        s.divsPerYear ?? null,
+        s.baseCostPrice ?? null,
+        s.priorDivReceived ?? 0,
+        s.priorTPnl ?? 0,
+      ];
+      if (cleanCustom) {
+        tuple.push(cleanCustom);
+      }
+      return tuple;
+    }),
     p: config.params,
     b: backtestRange ? [backtestRange.startDate, backtestRange.endDate] : null,
   };

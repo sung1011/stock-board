@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_PORTFOLIO, DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
 import { mergeMonthlyWithLiveQuote, trimNegativeQfqPrefix } from '../services/marketData';
 import {
+  buildCustomBuyLevelPatch,
   buildLadderLevels,
   buildMorningTextReport,
+  buildResetCustomLevelsPatch,
+  buildTierPresetPatch,
   calcCleanAnnualDividend,
   calcRollingTtmDividend,
   computeLiveOrderPlan,
@@ -637,5 +640,158 @@ describe('S7棘轮 Strategy Engine', () => {
     expect(estimateTheoreticalTAvgCost(1, levels)).toBeCloseTo(54.31, 2);
     expect(estimateTheoreticalTAvgCost(2, levels)).toBeCloseTo((54.31 + 50.78) / 2, 2);
     expect(estimateTheoreticalTAvgCost(3, levels)).toBeCloseTo((54.31 + 50.78 + 45.95 * 2) / 4, 2);
+  });
+
+  it('builds consistent tier preset patches for direct L0..L4 switching without requiring share inputs', () => {
+    const levels: [number, number, number, number] = [54.31, 50.78, 45.95, 39.98];
+    const flatPos = { tier: 0 as const, unitShares: 500, tShares: 0, tAvgCost: 0, lockedHigh: null };
+
+    // Flat -> L1 locks anchorHigh, assigns 1 grid placeholder shares & theoretical L1 cost
+    const toL1 = buildTierPresetPatch(flatPos, 1, levels, 56.57);
+    expect(toL1).toEqual({
+      tier: 1,
+      tShares: 500,
+      tAvgCost: 54.31,
+      lockedHigh: 56.57,
+    });
+
+    // Stepping up from L1 (with custom actual cost 54.00) -> L2 blends incrementally & keeps lockedHigh
+    const customL1 = { tier: 1 as const, unitShares: 500, tShares: 500, tAvgCost: 54.0, lockedHigh: 56.57 };
+    const toL2 = buildTierPresetPatch(customL1, 2, levels, 58.0);
+    expect(toL2).toEqual({
+      tier: 2,
+      tShares: 1000,
+      tAvgCost: 52.39,
+      lockedHigh: 56.57,
+    });
+
+    // Stepping down L3 -> L2 resets to theoretical 2-grid shares and cost while keeping anchor
+    const atL3 = { tier: 3 as const, unitShares: 500, tShares: 2000, tAvgCost: 49.2, lockedHigh: 56.57 };
+    const backToL2 = buildTierPresetPatch(atL3, 2, levels, 58.0);
+    expect(backToL2).toEqual({
+      tier: 2,
+      tShares: 1000,
+      tAvgCost: 52.55,
+      lockedHigh: 56.57,
+    });
+
+    // Reset to 0 cleanly clears T shares, T cost, unlocks anchorHigh, and clears cycle custom buy prices
+    expect(buildTierPresetPatch(atL3, 0, levels, 58.0)).toEqual({
+      tier: 0,
+      tShares: 0,
+      tAvgCost: 0,
+      lockedHigh: null,
+      customBuyLevels: undefined,
+    });
+  });
+
+  it('recalculates tAvgCost and S take-profit price immediately when editing filled L1..L4 buy prices', () => {
+    const autoLevels: [number, number, number, number] = [54.31, 50.78, 45.95, 39.98];
+
+    // Held at L2: editing filled L1 -> 52.00 immediately updates tAvgCost to (52.00 + 50.78)/2 = 51.39
+    const atL2 = {
+      tier: 2 as const,
+      unitShares: 500,
+      tShares: 1000,
+      tAvgCost: 52.55,
+      customBuyLevels: undefined,
+    };
+    const afterEditL1 = buildCustomBuyLevelPatch(atL2, 0, 52.0, autoLevels);
+    expect(afterEditL1.customBuyLevels).toEqual([52.0, null, null, null]);
+    expect(afterEditL1.tAvgCost).toBe(51.39);
+
+    // Next editing filled L2 -> 49.00 blends [52.00, 49.00] -> 50.50
+    const afterEditL2 = buildCustomBuyLevelPatch(
+      { ...atL2, ...afterEditL1 },
+      1,
+      49.0,
+      autoLevels,
+    );
+    expect(afterEditL2.customBuyLevels).toEqual([52.0, 49.0, null, null]);
+    expect(afterEditL2.tAvgCost).toBe(50.5);
+
+    // Editing unfilled future L3 -> 44.00 keeps current tAvgCost untouched
+    const afterEditFutureL3 = buildCustomBuyLevelPatch(
+      { ...atL2, ...afterEditL2 },
+      2,
+      44.0,
+      autoLevels,
+    );
+    expect(afterEditFutureL3.customBuyLevels).toEqual([52.0, 49.0, 44.0, null]);
+    expect(afterEditFutureL3.tAvgCost).toBeUndefined();
+
+    // Resetting custom levels recalculates tAvgCost back to auto L1..L2 average (52.55)
+    const afterReset = buildResetCustomLevelsPatch(
+      { ...atL2, customBuyLevels: [52.0, 49.0, 44.0, null], tAvgCost: 50.5 },
+      autoLevels,
+    );
+    expect(afterReset.customBuyLevels).toBeUndefined();
+    expect(afterReset.tAvgCost).toBe(52.55);
+  });
+
+  it('applies per-tier customBuyLevels overrides to live order plan and portfolio rescue reserve', () => {
+    const raw = makeDailySeries(Array.from({ length: 130 }, () => 55), '2025-01-02');
+    const divs: DividendRecord[] = [
+      { exDate: '2025-07-01', cashPerShare: 1.62 },
+      { exDate: '2025-10-15', cashPerShare: 1.11 },
+    ];
+    const quote: LiveQuote = {
+      code: '601318',
+      market: 'sh',
+      symbol: 'sh601318',
+      name: '中国平安',
+      price: 53.5,
+      prevClose: 54.0,
+      open: 54.0,
+      high: 54.2,
+      low: 53.3,
+      volume: 100000,
+      amountWan: 54000,
+      change: -0.5,
+      changePct: -0.93,
+      turnoverRate: 0.6,
+      peTtm: 8.5,
+      pb: 1.0,
+      dyTtm: 5.1,
+      totalCapYi: 9800,
+      floatCapYi: 5800,
+      limitUp: 59.4,
+      limitDown: 48.6,
+      volRatio: 1.0,
+      high52w: 60,
+      low52w: 44,
+      timestamp: '2025-12-20 10:30:00',
+      tradeDate: '2025-12-20',
+    };
+    const bars = enrichDailyBars(raw, divs, quote);
+    const customPos: StockPosition = {
+      ...DEFAULT_PORTFOLIO.stocks[0],
+      tier: 0,
+      tShares: 0,
+      tAvgCost: 0,
+      lockedHigh: null,
+      customBuyLevels: [54.0, null, 46.5, 41.0],
+    };
+
+    const plan = computeLiveOrderPlan(
+      bars,
+      quote,
+      customPos,
+      DEFAULT_STRATEGY_PARAMS,
+      407300,
+      200000,
+      715400,
+      divs,
+    );
+
+    expect(plan.levels[0]).toBe(54.0);
+    expect(plan.levels[1]).toBe(plan.autoLevels[1]);
+    expect(plan.levels[2]).toBe(46.5);
+    expect(plan.levels[3]).toBe(41.0);
+    expect(plan.customLevelFlags).toEqual([true, false, true, true]);
+    expect(plan.nextBuy?.tier).toBe(1);
+    expect(plan.nextBuy?.price).toBe(54.0);
+    expect(plan.nextBuy?.triggered).toBe(true); // 53.5 <= custom L1 54.0
+    expect(plan.nextSell).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ import {
   type CashPoolInputPrefs,
   sanitizeMoney,
 } from '../engine/cashPoolInput';
+import { sanitizeCustomBuyLevels } from '../engine/s7Ratchet';
 import type {
   AlertRecord,
   AlertSettings,
@@ -110,6 +111,9 @@ export function loadPortfolioConfig(): PortfolioConfig {
           Number.isFinite(Number(s.priorTPnl))
             ? Number(s.priorTPnl)
             : 0,
+        ...(sanitizeCustomBuyLevels(s.customBuyLevels)
+          ? { customBuyLevels: sanitizeCustomBuyLevels(s.customBuyLevels) }
+          : {}),
       }));
 
     if (validStocks.length === 0) return structuredClone(DEFAULT_PORTFOLIO);

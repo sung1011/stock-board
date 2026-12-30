@@ -1,4 +1,4 @@
-const CACHE_NAME = 's7-stock-board-v35';
+const CACHE_NAME = 's7-stock-board-v37';
 const PRECACHE_ASSETS = [
   './',
   './index.html',

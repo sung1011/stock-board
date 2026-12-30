@@ -56,6 +56,7 @@ describe('storage clearAllLocalStorage', () => {
         ...structuredClone(DEFAULT_PORTFOLIO.stocks[0]),
         baseShares: 4200,
         baseCostPrice: 48.5,
+        customBuyLevels: [54.2, null, 46.8, 40.5] as [number | null, number | null, number | null, number | null],
       };
       savePortfolioConfig({
         ...structuredClone(DEFAULT_PORTFOLIO),
@@ -110,6 +111,7 @@ describe('storage clearAllLocalStorage', () => {
       expect(loaded.stocks.map((s) => s.code)).toEqual(['601318', '600036']);
       expect(loaded.stocks[0].baseShares).toBe(4200);
       expect(loaded.stocks[0].baseCostPrice).toBe(48.5);
+      expect(loaded.stocks[0].customBuyLevels).toEqual([54.2, null, 46.8, 40.5]);
       expect(loadThemePreference()).toBe('dark');
       expect(loadAlertSettings().enabled).toBe(false);
       expect(loadAlertRecords()).toHaveLength(1);

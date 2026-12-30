@@ -12,6 +12,16 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.36',
+    date: '2026-12-30',
+    summary: '支持直接自定义 L1~L4 四档买点价：修改已买档位即时重算 T 均价与 S 止盈卖单，同步 K 线与分时报警，卖出复位后自动清空恢复新买点。',
+  },
+  {
+    version: 'v1.35',
+    date: '2026-12-30',
+    summary: '重塑 L1~L4 买卖交互：新增 5 档一键切换条、档位行直点记买、止盈框原地改 T 均价，成交弹窗精简为价格优先（股数税费折叠可选）。',
+  },
+  {
     version: 'v1.34',
     date: '2026-12-30',
     summary: '策略名正式升级为「S7棘轮」，同步更新页面标题、挂单报告、说明书与底层引擎标识，原有 S6/S5 持仓与同步口令无感兼容。',
