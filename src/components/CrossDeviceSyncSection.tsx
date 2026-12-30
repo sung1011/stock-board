@@ -167,7 +167,7 @@ export function CrossDeviceSyncSection({
 
           <div className="sync-import-row">
             <label htmlFor="inp-sync-token" style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-              从另一台设备导入（粘贴 S6SYNC1 口令或完整同步链接）
+              从另一台设备导入（粘贴 S7SYNC1 口令或完整同步链接）
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -175,7 +175,7 @@ export function CrossDeviceSyncSection({
                 type="text"
                 className="input mono"
                 style={{ flex: 1, fontSize: 11.5 }}
-                placeholder="粘贴 S6SYNC1:... 口令或 #sync= 链接"
+                placeholder="粘贴 S7SYNC1:... 口令或 #sync= 链接"
                 value={pasteInput}
                 onChange={(e) => {
                   setPasteInput(e.target.value);

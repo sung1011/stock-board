@@ -88,7 +88,7 @@ describe('storage clearAllLocalStorage', () => {
           date: '2026-12-27',
           code: '601318',
           name: '中国平安',
-          kind: 'BUY_S6',
+          kind: 'BUY_S7',
           tier: 1,
           price: 54.31,
           shares: 500,
@@ -297,10 +297,75 @@ describe('storage clearAllLocalStorage', () => {
       expect(loadThemePreference()).toBe('dark');
       expect(loadSeenReleaseVersion()).toBe('v1.32');
       const journal = loadTradeJournal();
-      expect(journal.map((j) => j.kind)).toEqual(['BUY_S6', 'SELL_S6']);
+      expect(journal.map((j) => j.kind)).toEqual(['BUY_S7', 'SELL_S7']);
 
       clearAllLocalStorage();
       expect(localStorageMock.getItem('s5_pro_r4_portfolio_v1')).toBeNull();
+      expect(loadPortfolioConfig()).toEqual(DEFAULT_PORTFOLIO);
+      expect(loadTradeJournal()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('seamlessly migrates legacy s6_ratchet_* keys, s6 theme override, and BUY_S6/SELL_S6 journal kinds', () => {
+    const localStorageMock = createMemoryStorage();
+    vi.stubGlobal('window', { localStorage: localStorageMock });
+
+    try {
+      const legacyCfg = {
+        ...structuredClone(DEFAULT_PORTFOLIO),
+        sharedCash: 312345,
+      };
+      localStorageMock.setItem('s6_ratchet_portfolio_v1', JSON.stringify(legacyCfg));
+      localStorageMock.setItem('s6_theme_override', 'light');
+      localStorageMock.setItem('s6_ratchet_seen_release_v1', 'v1.33');
+      localStorageMock.setItem(
+        's6_ratchet_trade_journal_v1',
+        JSON.stringify([
+          {
+            id: 'legacy-s6-buy',
+            timestamp: '2026-12-29 10:00:00',
+            date: '2026-12-29',
+            code: '601318',
+            name: '中国平安',
+            kind: 'BUY_S6',
+            tier: 1,
+            price: 54,
+            shares: 500,
+            keepShares: 0,
+            fee: 5,
+            realizedPnl: null,
+            note: 'legacy s6 buy',
+            beforeSnapshot: { sharedCash: 300000, position: DEFAULT_PORTFOLIO.stocks[0] },
+          },
+          {
+            id: 'legacy-s6-sell',
+            timestamp: '2026-12-29 14:00:00',
+            date: '2026-12-29',
+            code: '601318',
+            name: '中国平安',
+            kind: 'SELL_S6',
+            tier: 1,
+            price: 56.5,
+            shares: 500,
+            keepShares: 0,
+            fee: 20,
+            realizedPnl: 1225,
+            note: 'legacy s6 sell',
+            beforeSnapshot: { sharedCash: 273000, position: DEFAULT_PORTFOLIO.stocks[0] },
+          },
+        ]),
+      );
+
+      expect(loadPortfolioConfig().sharedCash).toBe(312345);
+      expect(loadThemePreference()).toBe('light');
+      expect(loadSeenReleaseVersion()).toBe('v1.33');
+      const journal = loadTradeJournal();
+      expect(journal.map((j) => j.kind)).toEqual(['BUY_S7', 'SELL_S7']);
+
+      clearAllLocalStorage();
+      expect(localStorageMock.getItem('s6_ratchet_portfolio_v1')).toBeNull();
       expect(loadPortfolioConfig()).toEqual(DEFAULT_PORTFOLIO);
       expect(loadTradeJournal()).toEqual([]);
     } finally {

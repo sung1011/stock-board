@@ -134,7 +134,7 @@ export function CostZeroCard({
           </div>
         </div>
 
-        {/* Two-Tone Milestone Progress Bar (Teal = Dividends, Blue = S6棘轮 T P&L) */}
+        {/* Two-Tone Milestone Progress Bar (Teal = Dividends, Blue = S7棘轮 T P&L) */}
         <div className="cz-progress-wrap">
           <div className="cz-progress-head mono">
             <span>
@@ -207,7 +207,7 @@ export function CostZeroCard({
                 </strong>
               </div>
               <div>
-                含 S6棘轮 做T (2.5%/年)：
+                含 S7棘轮 做T (2.5%/年)：
                 <strong style={{ color: 'var(--sell-color)' }}>
                   {stat.yearsWithT !== null
                     ? `约 ${stat.yearsWithT.toFixed(1)} 年 (${stat.targetYearWithT}年)`

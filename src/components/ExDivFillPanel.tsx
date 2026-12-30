@@ -557,7 +557,7 @@ export function ExDivFillPanel({
                     key={ev.exDate}
                     className="clickable-row"
                     onClick={() => onDrillDownExDate(ev.exDate)}
-                    title={`点击下钻：从 ${ev.exDate} 除息日起跑 S6棘轮 回测`}
+                    title={`点击下钻：从 ${ev.exDate} 除息日起跑 S7棘轮 回测`}
                   >
                     <td>
                       <strong>{ev.exDate}</strong>

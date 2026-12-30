@@ -17,7 +17,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 import { History } from 'lucide-react';
-import { calcQuantile } from '../engine/s6Ratchet';
+import { calcQuantile } from '../engine/s7Ratchet';
 import type {
   PriceMode,
   SignalMarker,
@@ -1074,7 +1074,7 @@ export function StockChart({
       if (showSignals && activeMarkers.length > 0) {
         const sorted = [...activeMarkers].sort((a, b) => a.time.localeCompare(b.time));
         const lcMarkers: SeriesMarker<Time>[] = sorted.map((m) => {
-          if (m.kind === 'B_S6') {
+          if (m.kind === 'B_S7') {
             return {
               time: m.time as Time,
               position: 'belowBar',
@@ -1084,7 +1084,7 @@ export function StockChart({
               size: 1.15,
             };
           }
-          if (m.kind === 'S_S6') {
+          if (m.kind === 'S_S7') {
             return {
               time: m.time as Time,
               position: 'aboveBar',
@@ -1135,7 +1135,7 @@ export function StockChart({
     rangePreset,
   ]);
 
-  // Effect 3: Live S6棘轮 Horizontal Order Lines (L1~L4, T-Cost, Take-Profit S / Preview S, R4 Sell) — zero viewport reset!
+  // Effect 3: Live S7棘轮 Horizontal Order Lines (L1~L4, T-Cost, Take-Profit S / Preview S, R4 Sell) — zero viewport reset!
   useEffect(() => {
     const candleSeries = handlesRef.current.candle;
     if (!candleSeries) return;
@@ -1332,7 +1332,7 @@ export function StockChart({
           : '该标的暂无历史 PE-TTM 数据';
       case 'macd':
         return info.macdDif !== null && info.macdDea !== null && info.macdHist !== null
-          ? `MACD(12,26,9) · DIF ${info.macdDif.toFixed(2)} · DEA ${info.macdDea.toFixed(2)} · 柱 ${info.macdHist >= 0 ? '+' : ''}${info.macdHist.toFixed(2)}（可辅助确认 S6棘轮 深坑底背离）`
+          ? `MACD(12,26,9) · DIF ${info.macdDif.toFixed(2)} · DEA ${info.macdDea.toFixed(2)} · 柱 ${info.macdHist >= 0 ? '+' : ''}${info.macdHist.toFixed(2)}（可辅助确认 S7棘轮 深坑底背离）`
           : 'MACD 计算中';
     }
   }, [info, subTab, quantiles]);
@@ -1587,9 +1587,9 @@ export function StockChart({
           <div
             id="legend-signal-overlay"
             className={`signal-floating-overlay ${
-              activeCallout.kind === 'B_S6'
+              activeCallout.kind === 'B_S7'
                 ? 'buy'
-                : activeCallout.kind === 'S_S6'
+                : activeCallout.kind === 'S_S7'
                   ? 'sell'
                   : activeCallout.kind === 'B_R4'
                     ? 'r4-buy'

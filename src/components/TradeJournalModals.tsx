@@ -47,12 +47,12 @@ export function QuickTradeConfirmModal({
   const [keepShares, setKeepShares] = useState(initialKeepShares);
   const [feeTouched, setFeeTouched] = useState(false);
   const [manualFee, setManualFee] = useState(() =>
-    estimateAShareTradeFee(mode === 'buy' ? 'BUY_S6' : 'SELL_S6', initialPrice * initialShares),
+    estimateAShareTradeFee(mode === 'buy' ? 'BUY_S7' : 'SELL_S7', initialPrice * initialShares),
   );
   const [note, setNote] = useState('');
 
   const grossAmount = Math.max(0, price * shares);
-  const autoFee = estimateAShareTradeFee(mode === 'buy' ? 'BUY_S6' : 'SELL_S6', grossAmount);
+  const autoFee = estimateAShareTradeFee(mode === 'buy' ? 'BUY_S7' : 'SELL_S7', grossAmount);
   const effectiveFee = feeTouched ? Math.max(0, manualFee) : autoFee;
 
   const preview = useMemo(() => {
@@ -528,16 +528,16 @@ export function TradeJournalModal({
                     <div className="journal-row-head">
                       <span
                         className={`badge ${
-                          e.kind === 'BUY_S6'
+                          e.kind === 'BUY_S7'
                             ? 'badge-buy-soft'
-                            : e.kind === 'SELL_S6'
+                            : e.kind === 'SELL_S7'
                               ? 'badge-sell-soft'
                               : 'badge-r4-sell'
                         }`}
                       >
-                        {e.kind === 'BUY_S6'
+                        {e.kind === 'BUY_S7'
                           ? `买 B-L${e.tier ?? ''}`
-                          : e.kind === 'SELL_S6'
+                          : e.kind === 'SELL_S7'
                             ? e.keepShares > 0
                               ? '卖三留一'
                               : '止盈全卖'

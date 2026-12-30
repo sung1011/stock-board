@@ -1,5 +1,5 @@
 import type { EnrichedBar, StockPosition, StrategyParams } from '../types/stock';
-import { buildLadderLevels } from './s6Ratchet';
+import { buildLadderLevels } from './s7Ratchet';
 import type { BacktestTradeKind } from './backtest';
 
 export interface PortfolioBacktestStockInput {
@@ -403,7 +403,7 @@ function calcTotalReservedRescue(states: JointStockState[], params: StrategyPara
 }
 
 /**
- * Runs a true portfolio-level joint S6棘轮 historical backtest where all holdings
+ * Runs a true portfolio-level joint S7棘轮 historical backtest where all holdings
  * share ONE cash pool, ONE hard cash floor, and portfolio-wide R4-Reserve rescue protection.
  */
 export function runPortfolioBacktest(
@@ -585,7 +585,7 @@ export function runPortfolioBacktest(
         S_KEEP1: 5,
         S_FLOOR: 5,
         S_SHALLOW: 5,
-        B_S6: 4,
+        B_S7: 4,
         B_R4: 3,
         S_R4: 3,
         DIVIDEND: 2,
@@ -805,7 +805,7 @@ export function runPortfolioBacktest(
         const fill = Math.max(row.rawOpen, target);
         let kind: PortfolioTradeKind = 'S_SHALLOW';
         let badge = 'S·复位';
-        let title = `S6棘轮 L${st.tier} 浅T止盈`;
+        let title = `S7棘轮 L${st.tier} 浅T止盈`;
         let sellQty = st.tShares;
         let keepQty = 0;
 
@@ -816,12 +816,12 @@ export function runPortfolioBacktest(
             keepQty = st.tShares - sellQty;
             kind = 'S_KEEP1';
             badge = 'S·留1';
-            title = `S6棘轮 L${st.tier} 卖三留一`;
+            title = `S7棘轮 L${st.tier} 卖三留一`;
           }
         } else if (st.tier >= 3 && cash < cashFloor) {
           kind = 'S_FLOOR';
           badge = 'S·红线';
-          title = `S6棘轮 L${st.tier} 红线全卖回血`;
+          title = `S7棘轮 L${st.tier} 红线全卖回血`;
         }
 
         const gross = sellQty * fill;
@@ -915,15 +915,15 @@ export function runPortfolioBacktest(
             st.locked = [fill, l2, l3, l4];
           }
 
-          markEvent('B_S6');
+          markEvent('B_S7');
           trades.push({
             id: `buy-${dt}-${st.code}-L${nextLv}`,
             date: dt,
             code: st.code,
             name: st.name,
-            kind: 'B_S6',
+            kind: 'B_S7',
             badge: `B${nextLv}`,
-            title: `S6棘轮 L${nextLv} 限价买入`,
+            title: `S7棘轮 L${nextLv} 限价买入`,
             price: round2(fill),
             shares: qty,
             amount: round2(gross),

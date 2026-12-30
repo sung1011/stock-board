@@ -172,7 +172,7 @@ export interface WeeklyEnrichedBar extends RawKlineBar {
   macdHist: number | null;
 }
 
-export type SignalKind = 'B_S6' | 'S_S6' | 'B_R4' | 'S_R4';
+export type SignalKind = 'B_S7' | 'S_S7' | 'B_R4' | 'S_R4';
 
 export interface SignalMarker {
   time: string;
@@ -363,7 +363,7 @@ export interface AlertRecord {
   read: boolean;
 }
 
-export type TradeJournalKind = 'BUY_S6' | 'SELL_S6' | 'EX_DIV_ADJUST';
+export type TradeJournalKind = 'BUY_S7' | 'SELL_S7' | 'EX_DIV_ADJUST';
 
 export interface TradeJournalEntry {
   id: string;

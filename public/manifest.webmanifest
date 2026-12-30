@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "S6棘轮 A股策略看盘",
-  "short_name": "S6棘轮看盘",
-  "description": "实时获取持仓A股日线/周线/成交量/股息率/PB/股债利差，按 S6棘轮 策略自动标注 B/S 点位与早盘挂单指令",
+  "name": "S7棘轮 A股策略看盘",
+  "short_name": "S7棘轮看盘",
+  "description": "实时获取持仓A股日线/周线/成交量/股息率/PB/股债利差，按 S7棘轮 策略自动标注 B/S 点位与早盘挂单指令",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

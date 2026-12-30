@@ -13,7 +13,7 @@ import {
   type PortfolioBacktestStockInput,
 } from '../engine/portfolioBacktest';
 import { runRollingWindowAudit, type RollingWindowYears } from '../engine/rollingAudit';
-import { enrichDailyBars } from '../engine/s6Ratchet';
+import { enrichDailyBars } from '../engine/s7Ratchet';
 import { fetchExtendedDailyBars } from '../services/marketData';
 import type {
   EnrichedBar,
@@ -68,7 +68,7 @@ function getTradeBadgeClass(kind: BacktestTradeKind): string {
   switch (kind) {
     case 'INIT_BASE':
       return 'badge-neutral';
-    case 'B_S6':
+    case 'B_S7':
       return 'badge-buy-soft';
     case 'S_SHALLOW':
     case 'S_KEEP1':
@@ -167,7 +167,7 @@ function BacktestEquitySvg({ curve }: EquityChartProps) {
         <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{activePt.time}</span>
         <span className="legend-item">
           <span className="legend-dot" style={{ background: 'var(--up-color)', height: 3 }} />
-          S6棘轮:{' '}
+          S7棘轮:{' '}
           <strong className={activePt.strategyReturnPct >= 0 ? 'up' : 'down'}>
             {fmtSignedPct(activePt.strategyReturnPct)}
           </strong>
@@ -596,7 +596,7 @@ export function BacktestModal({
       case 'all':
         return result.trades;
       case 'buy':
-        return result.trades.filter((t) => t.kind === 'INIT_BASE' || t.kind === 'B_S6');
+        return result.trades.filter((t) => t.kind === 'INIT_BASE' || t.kind === 'B_S7');
       case 'sell':
         return result.trades.filter(
           (t) => t.kind === 'S_SHALLOW' || t.kind === 'S_KEEP1' || t.kind === 'S_FLOOR',

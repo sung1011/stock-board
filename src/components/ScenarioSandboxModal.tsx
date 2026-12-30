@@ -28,7 +28,7 @@ interface ScenarioSandboxModalProps {
   onClose: () => void;
 }
 
-type EventFilter = 'all' | 's6' | 'r4' | 'risk';
+type EventFilter = 'all' | 's7' | 'r4' | 'risk';
 
 const PATH_SHAPES: Array<{ id: ScenarioPathShape; label: string }> = [
   { id: 'step_down', label: '阴跌阶梯' },
@@ -52,7 +52,7 @@ function fmtSignedPct(v: number, digits = 2): string {
 
 function getEventBadgeClass(kind: SandboxEventKind): string {
   switch (kind) {
-    case 'B_S6':
+    case 'B_S7':
       return 'badge-buy-soft';
     case 'S_SHALLOW':
     case 'S_KEEP1':
@@ -71,7 +71,7 @@ function getEventBadgeClass(kind: SandboxEventKind): string {
 
 function getDotColor(kind: SandboxEventKind): string {
   switch (kind) {
-    case 'B_S6':
+    case 'B_S7':
       return 'var(--buy-color)';
     case 'S_SHALLOW':
     case 'S_KEEP1':
@@ -465,7 +465,7 @@ function DualSandboxCharts({
         >
           {scope === 'single'
             ? '黑线=模拟股价 · 蓝虚=T摊薄均价 · 橙虚=止盈目标 · 红点=买入/蓝点=止盈'
-            : '红线=S6棘轮策略 · 灰虚=原地死拿（含分红）'}
+            : '红线=S7棘轮策略 · 灰虚=原地死拿（含分红）'}
         </text>
       </svg>
 
@@ -618,10 +618,10 @@ export function ScenarioSandboxModal({
     switch (eventFilter) {
       case 'all':
         return result.events;
-      case 's6':
+      case 's7':
         return result.events.filter(
           (e) =>
-            e.kind === 'B_S6' ||
+            e.kind === 'B_S7' ||
             e.kind === 'S_SHALLOW' ||
             e.kind === 'S_KEEP1' ||
             e.kind === 'S_FLOOR',
@@ -1153,7 +1153,7 @@ export function ScenarioSandboxModal({
                 {(
                   [
                     ['all', '全部'],
-                    ['s6', 'S6棘轮 买卖'],
+                    ['s7', 'S7棘轮 买卖'],
                     ['r4', 'R4 调仓'],
                     ['risk', '熔断/缺口/分红'],
                   ] as const

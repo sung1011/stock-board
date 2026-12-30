@@ -20,7 +20,7 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
       startDate: '2025-07-24',
       endDate: null,
     });
-    expect(token.startsWith('S6SYNC1:') || token.startsWith('S6SYNC0:')).toBe(true);
+    expect(token.startsWith('S7SYNC1:') || token.startsWith('S7SYNC0:')).toBe(true);
     // Compact token stays well within easy-to-scan QR capacity
     expect(token.length).toBeLessThan(650);
 
@@ -38,10 +38,14 @@ describe('Cross-Device Config Sync Token & URL Service', () => {
     const decodedFromUrl = await decodeSyncToken(url);
     expect(decodedFromUrl.config).toEqual(decodedFromToken.config);
 
-    // Backward compatibility: legacy S5SYNC1:/S5SYNC0: tokens must still decode cleanly
-    const legacyToken = token.replace(/^S6SYNC/, 'S5SYNC');
-    const decodedLegacy = await decodeSyncToken(legacyToken);
-    expect(decodedLegacy.config).toEqual(decodedFromToken.config);
+    // Backward compatibility: legacy S6SYNC* and S5SYNC* tokens must still decode cleanly
+    const legacyS6Token = token.replace(/^S7SYNC/, 'S6SYNC');
+    const decodedLegacyS6 = await decodeSyncToken(legacyS6Token);
+    expect(decodedLegacyS6.config).toEqual(decodedFromToken.config);
+
+    const legacyS5Token = token.replace(/^S7SYNC/, 'S5SYNC');
+    const decodedLegacyS5 = await decodeSyncToken(legacyS5Token);
+    expect(decodedLegacyS5.config).toEqual(decodedFromToken.config);
   });
 
   it('rejects malformed sync tokens safely', async () => {

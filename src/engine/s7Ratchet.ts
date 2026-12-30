@@ -389,7 +389,7 @@ export interface TierInferenceResult {
 }
 
 /**
- * Infers which S6棘轮 funnel tier (0..4) has been filled based on current T-position shares
+ * Infers which S7棘轮 funnel tier (0..4) has been filled based on current T-position shares
  * against the 1-1-2-3 cumulative grid ladder (0 / 1 / 2 / 4 / 7 grids).
  */
 export function inferTierFromTShares(
@@ -435,7 +435,7 @@ export function inferTierFromTShares(
 }
 
 /**
- * Splits broker total shares into baseShares + T-shares and infers the corresponding S6棘轮 tier.
+ * Splits broker total shares into baseShares + T-shares and infers the corresponding S7棘轮 tier.
  * If broker totalShares < baseShares, baseShares scales down to totalShares with 0 T-shares.
  */
 export function splitTotalSharesToTier(
@@ -474,9 +474,9 @@ export function estimateTheoreticalTAvgCost(
 }
 
 /**
- * Runs the S6棘轮 single-stock historical simulation to generate B/S chart markers.
+ * Runs the S7棘轮 single-stock historical simulation to generate B/S chart markers.
  */
-export function simulateS6Ratchet(
+export function simulateS7Ratchet(
   bars: EnrichedBar[],
   position: StockPosition,
   params: StrategyParams,
@@ -635,9 +635,9 @@ export function simulateS6Ratchet(
           shallowTCount++;
           markers.push({
             time: row.time,
-            kind: 'S_S6',
+            kind: 'S_S7',
             shortLabel: tier >= 3 ? 'S·全卖' : 'S',
-            title: tier >= 3 ? 'S6棘轮 现金红线全卖回血' : `S6棘轮 L${tier} 浅T止盈`,
+            title: tier >= 3 ? 'S7棘轮 现金红线全卖回血' : `S7棘轮 L${tier} 浅T止盈`,
             tier,
             rawPrice: round2(fill),
             qfqPrice: round2(toQfq(fill)),
@@ -652,9 +652,9 @@ export function simulateS6Ratchet(
           deepTCount++;
           markers.push({
             time: row.time,
-            kind: 'S_S6',
+            kind: 'S_S7',
             shortLabel: 'S·留1',
-            title: `S6棘轮 L${tier} 深T卖三留一`,
+            title: `S7棘轮 L${tier} 深T卖三留一`,
             tier,
             rawPrice: round2(fill),
             qfqPrice: round2(toQfq(fill)),
@@ -688,9 +688,9 @@ export function simulateS6Ratchet(
 
           markers.push({
             time: row.time,
-            kind: 'B_S6',
+            kind: 'B_S7',
             shortLabel: `B${tier}`,
-            title: `S6棘轮 L${tier} 限价买入`,
+            title: `S7棘轮 L${tier} 限价买入`,
             tier,
             rawPrice: round2(fill),
             qfqPrice: round2(toQfq(fill)),
@@ -844,7 +844,7 @@ export function computePortfolioReserve(
 }
 
 /**
- * Exact port of Cell 10 (`generate_morning_report`) + S6棘轮 specification rules.
+ * Exact port of Cell 10 (`generate_morning_report`) + S7棘轮 specification rules.
  */
 export function computeLiveOrderPlan(
   bars: EnrichedBar[],
@@ -985,7 +985,7 @@ export function computeLiveOrderPlan(
 
   // R4-Reserve Dividend Yield Cycle Diagnosis (with ±15% buffer, >10k RMB threshold & rescue reserve!)
   let r4Zone: R4Zone = 'neutral';
-  let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S6棘轮 做 T`;
+  let r4Summary = `合理震荡区 (DY ${(dy * 100).toFixed(2)}%) · 维持底仓 ${(baseWeightPct * 100).toFixed(1)}% 吃息，正常跑 S7棘轮 做 T`;
   let r4TargetWeight: number | null = null;
   let r4BlockedByReserve = false;
   let r4Action: R4ActionGuidance = {
@@ -1398,7 +1398,7 @@ export function analyzeStock(
     bundle.bondYields,
     divOptions,
   );
-  const { markers: dailyMarkers, stats } = simulateS6Ratchet(
+  const { markers: dailyMarkers, stats } = simulateS7Ratchet(
     dailyBars,
     position,
     params,
@@ -1468,7 +1468,7 @@ export function buildMorningTextReport(
     reserveDetails.length > 0 ? reserveDetails.join('，') : '无在途套牢T仓（0.00万）';
 
   const lines: string[] = [
-    `📊 【S6棘轮 每日 08:40 早盘策略报告】  最新行情日: ${latestDate}`,
+    `📊 【S7棘轮 每日 08:40 早盘策略报告】  最新行情日: ${latestDate}`,
     `💰 账户总资产: ${(totalEq / 10000).toFixed(2)}万 | 共享现金池: ${(sharedCash / 10000).toFixed(2)}万 (${keepAllowed ? '✅ 正常·允许卖三留一' : '⚠️ 低于红线·暂停留一，100%全卖回血'})`,
     `🛡️ 在途救命子弹预留: ${(totalReserved / 10000).toFixed(2)}万 [${resStr}] -> R4 可动用富余现金: ${(availR4Cash / 10000).toFixed(2)}万`,
     '------------------------------------------------------------',

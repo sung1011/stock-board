@@ -16,7 +16,7 @@ import {
   estimateTheoreticalTAvgCost,
   inferTierFromTShares,
   splitTotalSharesToTier,
-} from '../engine/s6Ratchet';
+} from '../engine/s7Ratchet';
 import { CostZeroCard } from './CostZeroCard';
 import type {
   PortfolioReserveSummary,
@@ -77,7 +77,7 @@ export function StrategyPanel({
       : 0;
 
   return (
-    <aside className="strategy-rail" aria-label="S6棘轮 挂单与持仓配置">
+    <aside className="strategy-rail" aria-label="S7棘轮 挂单与持仓配置">
       {/* 1. Today's 09:15-09:25 Order Sheet & Ladder */}
       <div className="panel">
         <div className="panel-header">

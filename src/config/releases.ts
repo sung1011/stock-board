@@ -12,6 +12,11 @@ export interface ReleaseNote {
  */
 export const APP_RELEASES: ReleaseNote[] = [
   {
+    version: 'v1.34',
+    date: '2026-12-30',
+    summary: '策略名正式升级为「S7棘轮」，同步更新页面标题、挂单报告、说明书与底层引擎标识，原有 S6/S5 持仓与同步口令无感兼容。',
+  },
+  {
     version: 'v1.33',
     date: '2026-12-29',
     summary: '策略名正式升级为「S6棘轮」，同步更新页面标题、挂单报告、说明书与底层引擎标识，原有持仓与同步口令无感兼容。',

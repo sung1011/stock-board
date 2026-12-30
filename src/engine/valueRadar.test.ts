@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STRATEGY_PARAMS } from '../config/defaults';
-import { analyzeStock } from './s6Ratchet';
+import { analyzeStock } from './s7Ratchet';
 import { buildValueRadarReport, computeCashAllocationPlan } from './valueRadar';
 import type {
   BondYieldPoint,

@@ -46,7 +46,7 @@ function getJointBadgeClass(kind: PortfolioTradeKind): string {
   switch (kind) {
     case 'INIT_BASE':
       return 'badge-neutral';
-    case 'B_S6':
+    case 'B_S7':
     case 'SHORTFALL':
       return 'badge-buy-soft';
     case 'S_SHALLOW':
@@ -433,7 +433,7 @@ export function PortfolioBacktestPanel({
       case 'all':
         return result.trades;
       case 'buy':
-        return result.trades.filter((t) => t.kind === 'INIT_BASE' || t.kind === 'B_S6');
+        return result.trades.filter((t) => t.kind === 'INIT_BASE' || t.kind === 'B_S7');
       case 'sell':
         return result.trades.filter(
           (t) => t.kind === 'S_SHALLOW' || t.kind === 'S_KEEP1' || t.kind === 'S_FLOOR',
@@ -852,8 +852,8 @@ export function PortfolioBacktestPanel({
                 {(
                   [
                     ['all', '全部'],
-                    ['buy', 'S6棘轮 买入'],
-                    ['sell', 'S6棘轮 止盈'],
+                    ['buy', 'S7棘轮 买入'],
+                    ['sell', 'S7棘轮 止盈'],
                     ['r4', 'R4 调仓'],
                     ['other', '分红/缺弹'],
                   ] as const

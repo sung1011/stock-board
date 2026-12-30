@@ -46,8 +46,11 @@ export const DEFAULT_PORTFOLIO: PortfolioConfig = {
   ],
 };
 
-export const STORAGE_KEY = 's6_ratchet_portfolio_v1';
-export const LEGACY_STORAGE_KEY = 's5_pro_r4_portfolio_v1';
+export const STORAGE_KEY = 's7_ratchet_portfolio_v1';
+export const LEGACY_STORAGE_KEYS = [
+  's6_ratchet_portfolio_v1',
+  's5_pro_r4_portfolio_v1',
+] as const;
 export const MAX_HOLDINGS = 8;
 export const MIN_HOLDINGS = 1;
 

@@ -76,7 +76,7 @@ export interface ValueRadarItem {
   isBearMa60: boolean;
   preRecordTaxGuard: boolean;
 
-  // Live S6棘轮 order plan context
+  // Live S7棘轮 order plan context
   currentTier: number;
   baseShares: number;
   tShares: number;
